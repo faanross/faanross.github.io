@@ -5,7 +5,7 @@ import { hull } from './craft.ts';
 import { figure, sled } from './scavenger.ts';
 
 /** Things under the sand. Each draws itself upright around (0, 0); the beam does the rest. */
-type Draw = (p: Pen, t: number) => void;
+export type Draw = (p: Pen, t: number) => void;
 
 const SIZE = 64;
 const MID = SIZE / 2;
@@ -14,7 +14,7 @@ const MID = SIZE / 2;
 const S = 3;
 
 /** Pix, but with the origin in the middle and room for fractions of a pixel. */
-class Pen {
+export class Pen {
 	constructor(private p: Pix) {}
 	rect(x: number, y: number, w: number, h: number, i: number) {
 		this.p.rect((MID + x) * S, (MID + y) * S, w * S, h * S, i);
@@ -52,6 +52,10 @@ class Pen {
 	/** Centre exactly at (x, y). */
 	disc(x: number, y: number, rx: number, ry: number, i: number) {
 		this.p.ellipse((MID + x) * S, (MID + y) * S, rx * S, ry * S, i);
+	}
+	/** Everywhere at once: a tone for each point, negative for nothing. */
+	fill(fn: (x: number, y: number) => number) {
+		this.p.rect(0, 0, this.p.w, this.p.h, (x, y) => fn((x + 0.5) / S - MID, (y + 0.5) / S - MID));
 	}
 	poly(pts: number[], i: number) {
 		this.p.poly(pts.map((v) => (v + MID) * S), i);
@@ -610,6 +614,10 @@ export interface Item {
 	v: number;
 	age: number;
 	seed: number;
+	/** Its age when it stopped turning, if it has. */
+	held?: number;
+	/** Leaning over as it goes down. */
+	tip?: number;
 }
 export const half = (kind: string) => kinds[kind]?.h ?? 18;
 
@@ -634,12 +642,27 @@ export function item(b: Pix, q: Item, scale: number, x = q.x, ceil = -1e9, floor
 	} else kinds[q.kind].draw(new Pen(big), t);
 	const spin = kinds[q.kind]?.spin ?? (q.kind === 'man' ? 0.3 : 0.45);
 	// It comes out of the sand upright and starts to turn once it is clear.
-	const free = Math.max(0, q.age - 0.7);
-	const turn = spin * (q.seed > 0.5 ? 1 : -1) * (free * free) / (free + 1.2);
+	const free = Math.max(0, (q.held ?? q.age) - 0.7);
+	place(b, x, q.y - q.z, spin * (q.seed > 0.5 ? 1 : -1) * (free * free) / (free + 1.2) + (q.tip ?? 0), scale, ceil, floor);
+}
+
+/** Any other drawing, made once... */
+export function cast(draw: Draw) {
+	const p = new Pix(SIZE * S, SIZE * S).clear();
+	draw(new Pen(p), 0);
+	return p;
+}
+/** ...and then treated the same way: turned, reduced, lit from above and outlined. */
+export function solid(b: Pix, what: Pix, x: number, y: number, turn: number, scale: number, floor = 1e9) {
+	big.copy(what);
+	place(b, x, y, turn, scale, -1e9, floor);
+}
+
+function place(b: Pix, x: number, y: number, turn: number, scale: number, ceil: number, floor: number) {
 	reduce(turn, scale);
 	light();
 	const X = Math.round(x) - OUT / 2;
-	const Y = Math.round(q.y - q.z) - OUT / 2;
+	const Y = Math.round(y) - OUT / 2;
 	for (let j = 0; j < OUT; j++) {
 		if (Y + j > floor) break;
 		if (Y + j < ceil) continue;

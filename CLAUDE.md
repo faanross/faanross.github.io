@@ -13,15 +13,16 @@ is still in AntiSyphon's catalogue.
 | Path | Purpose |
 |------|---------|
 | `src/routes/+page.svelte` | Landing page: the "Dead channel" scene (bio on the billboard, socials on the TVs) |
-| `src/lib/worlds/World.svelte` | Mounts a scene: canvas, the real links on top, plain-text fallback |
-| `src/lib/worlds/content.ts` | Every word and link on the homepage |
+| `src/lib/worlds/Scene.svelte`, `World.svelte` | A scene as a whole page; canvas, the real links on top, plain-text fallback |
+| `src/lib/worlds/content.ts` | Every word and link on the homepage and the error page |
 | `src/lib/worlds/dead-channel.ts`, `src/lib/worlds/dead/` | The scene itself |
+| `src/lib/worlds/lost.ts` | The 404 scene: the saucer has taken the page |
 | `src/lib/worlds/stage.ts`, `pixels.ts`, `palettes.ts` | Clock, pointer, links, pixel canvas, WebGL output, palettes |
-| `src/routes/+error.svelte` | 404/error page (old URLs land here) |
+| `src/routes/+error.svelte` | 404/error page (old URLs land here), same desert as the homepage |
 | `src/routes/courses/course01/+page.svelte` | Course archive index (table of contents) |
 | `src/routes/courses/course01/*/+page.md` | Lessons (mdsvex, `layout: course01` in frontmatter) |
 | `src/lib/layouts/course01.svelte` | Lesson layout: breadcrumbs, prose and code styling |
-| `src/lib/components/EyeField.svelte` | Full-screen canvas of ASCII eyes (error page) |
+| `src/lib/components/EyeField.svelte` | Full-screen canvas of ASCII eyes (no page uses it now) |
 | `src/lib/eyes/field.ts` | The eye engine (layout, gaze, blinks, click wave) |
 | `src/lib/components/ScrollProgress.svelte` | Section dots on lesson pages |
 | `src/lib/utils/addCopyButtons.ts` | Adds copy buttons to every `<pre>` |
@@ -37,7 +38,10 @@ is still in AntiSyphon's catalogue.
   in `content.ts`. Without WebGL2 or JavaScript the same words and links show as plain text.
 - `dead/` modules: `billboard`, `type` (lettering), `craft` (saucer), `pilot` (the six-eyed
   alien), `cargo` (things the beam lifts), `scavenger` (the reaper), `walker` (war machine),
-  `sky`, `ground`, `channels` (what the TVs show), `wind`.
+  `desert` (sky, ruins and dunes, shared with the 404), `sky`, `ground`, `channels` (what the
+  TVs show), `wind`.
+- Nothing pops: anything that changes state gets frames in between (the reaper folds up as the
+  tarp comes over; things leaving or entering the sand push up a `heap` and sink slowly).
 - A press on the sand lifts something; a press on the sky only moves the saucer. When nobody
   presses for a while the alien leans out.
 - Phones get their own, emptier composition (`spare` in `dead-channel.ts`): no war machine,
@@ -47,7 +51,7 @@ is still in AntiSyphon's catalogue.
 
 ## The eye field
 
-Only the error page uses it now.
+The previous design of the homepage and the error page. No page uses it now; kept for reuse.
 
 - `<EyeField />` renders behind the page. Mark text blocks with `data-eye-avoid`: the
   big eye keeps clear of them; every other eye may sit behind them, dimmed to ~20%
@@ -71,6 +75,6 @@ Only the error page uses it now.
 
 - Dark only. Colours are CSS variables in `global.css`: `--bg`, `--fg`, `--fg-dim`,
   `--fg-faint`, `--line`, `--purple` (#bd93f9), `--yellow` (#f1fa8c).
-- Everything except the homepage scene (its own pixel lettering and the Citrink palette) is set
+- Everything except the two scenes (their own pixel lettering and the Citrink palette) is set
   in Geist Mono (self-hosted in `static/fonts`, OFL licence alongside).
 - Svelte 5 runes, TypeScript, no Tailwind.

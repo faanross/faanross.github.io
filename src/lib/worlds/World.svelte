@@ -48,17 +48,17 @@
 	});
 
 	const plain = (s: { t: string }[]) => s.map((x) => x.t).join('');
+	const copy = $derived(def.copy ?? { title: HELLO, lines: [plain(BIO), plain(NOTE)], links: LINKS });
 </script>
 
 <div class="world" class:failed bind:this={root}>
 	<canvas bind:this={canvas} aria-hidden="true"></canvas>
 	<!-- The words are drawn into the scene; this copy is for screen readers and search. -->
 	<div class="words">
-		<h1>{HELLO}</h1>
-		<p>{plain(BIO)}</p>
-		<p>{plain(NOTE)}</p>
+		<h1>{copy.title}</h1>
+		{#each copy.lines as line (line)}<p>{line}</p>{/each}
 	</div>
-	{#each [...LINKS, ...(def.extra ?? [])] as l (l.id)}
+	{#each [...copy.links, ...(def.extra ?? [])] as l (l.id)}
 		<a
 			bind:this={anchors[l.id]}
 			href={l.href}

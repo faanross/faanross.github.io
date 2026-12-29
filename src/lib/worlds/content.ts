@@ -41,6 +41,14 @@ export const LINKS: Link[] = [
 	{ id: 'course', label: 'course archive', href: '/courses/course01' }
 ];
 
+/** The page that is not there. */
+export const LOST = 'Nothing to see here.';
+export const BROKEN = 'Something went wrong.';
+export const WAYS_OUT: Link[] = [
+	{ id: 'home', label: 'faanross.com', href: '/' },
+	{ id: 'aionsec', label: 'aionsec.ai', href: 'https://aionsec.ai' }
+];
+
 /** A word or link placed on a line by `flow`. */
 export interface Run {
 	t: string;
