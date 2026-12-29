@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '$lib/styles/global.css';
 	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { addCopyButtons } from '$lib/utils/addCopyButtons';
 
 	let { children } = $props();
@@ -17,7 +18,8 @@
 	<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
 	<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
 	<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-	<meta name="theme-color" content="#0e0e10" />
+	<!-- Phone browsers tint their bars with this; the homepage has its own night sky. -->
+	<meta name="theme-color" content={page.route.id === '/' ? '#201533' : '#0e0e10'} />
 </svelte:head>
 
 {@render children()}
