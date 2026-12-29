@@ -23,6 +23,8 @@ export interface WorldDef {
 	 * A world may also decide by the size of the screen.
 	 */
 	maxDpr: number | ((W: number, H: number) => number);
+	/** Words and links of its own, instead of the homepage's. */
+	copy?: { title: string; lines: string[]; links: Link[] };
 	/** Second places a link appears in this world, under ids of their own. */
 	extra?: Link[];
 	create(stage: Stage): World;

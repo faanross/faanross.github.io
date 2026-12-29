@@ -6,7 +6,8 @@ import { billboard, type Sign } from './dead/billboard.ts';
 import { bag, half, item, mass, type Item } from './dead/cargo.ts';
 import { CCTV, Channels } from './dead/channels.ts';
 import { beam, cables, HATCH, hull, petals, type Craft } from './dead/craft.ts';
-import { arm, blow, boom, Mole, Weed } from './dead/ground.ts';
+import { density, desert, distance, dunes, measure, type Desert } from './dead/desert.ts';
+import { arm, blow, boom, heap, Mole, Weed, type Heap } from './dead/ground.ts';
 import { Pilot } from './dead/pilot.ts';
 import { scavenger } from './dead/scavenger.ts';
 import { SkyLife, type Sky } from './dead/sky.ts';
@@ -22,8 +23,7 @@ export const deadChannel: WorldDef = {
 	name: 'Dead channel',
 	kind: 'Stippled night desert',
 	toys: ['the sand', 'the craft', 'the reaper', 'war machine', 'radio mast', 'the pterodactyl'],
-	// A phone gets finer pixels, or nothing would fit without crowding.
-	maxDpr: (W, H) => (Math.min(W, H) < 500 || H > W ? 3 : 1),
+	maxDpr: density,
 	create
 };
 
@@ -40,6 +40,14 @@ interface Tv {
 	field: Float32Array;
 }
 
+/** Two of the sets have been hit, differently. Lines across the glass, 0 to 1 each way. */
+const CRACKS = [
+	// Something small and hard, low down.
+	[[0.1, 0.78, 0.02, 0.6], [0.1, 0.78, 0.06, 0.97], [0.1, 0.78, 0.24, 0.9, 0.31, 0.99], [0.1, 0.78, 0.15, 0.52], [0.07, 0.76, 0.14, 0.76], [0.07, 0.8, 0.14, 0.81]],
+	// It was dropped, and the glass went from top to bottom.
+	[[0.66, 0.02, 0.74, 0.17, 0.71, 0.28, 0.86, 0.47, 0.83, 0.63, 0.97, 0.82], [0.74, 0.17, 0.93, 0.1], [0.86, 0.47, 0.98, 0.41]]
+];
+
 const TVS = 6;
 /** The sign loses its signal along with the sets, and gets its own turn to come back. */
 const SIGN = TVS;
@@ -52,21 +60,20 @@ function create(stage: Stage): World {
 	let W = 0;
 	let H = 0;
 	let b = new Pix(1, 1);
-	let still = b; // sky, ridges and everything that never moves
+	let scene!: Desert;
 	let wide = true;
 	/** On a phone: the board, the craft, six sets and one other person. Nothing else. */
 	let spare = false;
 	let hz = 0;
 	let ripple = new Float32Array(0);
+	/** What the sand is getting this frame. */
+	let lum = new Float32Array(0);
 	let sets: Tv[] = [];
 	let links = new Map<Tv, Link>();
 	let sign!: Sign;
 	let signField = new Float32Array(0);
 	const sky: Sky = { W: 0, hz: 0, ridge: new Int16Array(0), x0: 0, y0: 0, s: 1, perch: null, beast: null };
 	const life = new SkyLife();
-	let twinkle: Array<[number, number, number]> = [];
-	/** What is left of the towers: a window's place, and how many floors there are. */
-	let towers: Array<[number, number, number]> = [];
 
 	/** Seconds this frame, for things a press started: runs even under reduced motion. */
 	let dt = 0;
@@ -81,10 +88,7 @@ function create(stage: Stage): World {
 	/* ---------------------------------------------------------------- layout */
 
 	function resize() {
-		const tall = stage.H > stage.W;
-		const want = tall ? Math.min(stage.W / 250, stage.H / 410) : Math.min(stage.H / 400, stage.W / 600);
-		// Whole pixels of the real screen, whatever its density.
-		[W, H] = scr.fit(Math.max(2, Math.round(Math.max(1.5, want) * stage.d)) / stage.d);
+		[W, H] = measure(stage, scr);
 		b = new Pix(W, H);
 		wide = W >= 300 && W > H;
 		sign = billboard({ W, H, wide });
@@ -130,17 +134,10 @@ function create(stage: Stage): World {
 		const order = [...sets].sort((a, c) => (wide ? a.x - c.x : Math.round((a.y - c.y) / 40) || a.x - c.x));
 		links = new Map(order.map((s, i) => [s, SOCIALS[i]]));
 
-		ripple = new Float32Array(W * (H - hz));
+		ripple = dunes(W, H, hz);
+		lum = new Float32Array(W * (H - hz));
+		heaps = [];
 		signField = new Float32Array(W * (H - hz));
-		for (let j = 0; j < H - hz; j++)
-			for (let k = 0; k < W; k++) {
-				const d = 1 + (j / (H - hz)) * 5;
-				const u = (k - W / 2) / d;
-				const v = 60 / d;
-				const wave = Math.sin(v * 5.2 + noise(u * 0.09, v * 0.6) * 9 + u * 0.035);
-				ripple[j * W + k] = 0.78 + wave * 0.26 + (noise(k * 0.02, j * 0.06) - 0.5) * 0.5;
-			}
-
 		ship.s = wide ? clamp(W / 720, low ? 0.58 : 0.8, 1.15) : clamp(W / 350, 0.55, 0.85);
 		Object.assign(mast, { x: Math.round(W * (wide ? 0.965 : 0.94)), y: hz + 2, h: Math.round(H * (wide ? 0.27 : 0.12)) });
 		Object.assign(machine, { x: Math.round(W * (wide ? 0.665 : 0.24)), y: hz + (wide ? 4 : 12), s: wide ? clamp(W / 720, low ? 0.6 : 0.8, 1.1) : clamp(W / 330, 0.55, 0.9) });
@@ -153,37 +150,7 @@ function create(stage: Stage): World {
 	}
 
 	function paint() {
-		still = new Pix(W, H);
-		const free = (x: number, y: number) => x < sign.x - 6 || x > sign.x + sign.w + 6 || y < sign.y - 6 || y > sign.y + sign.h + 6;
-		still.rect(0, 0, W, hz + 1, (x, y) => {
-			const k = y / hz;
-			const glow = Math.exp(-((hz - y) / (H * 0.055))) * (1.25 + 0.7 * Math.exp(-(((x / W - 0.62) / 0.3) ** 2)));
-			const cloud = Math.max(0, noise(x * 0.006 + 3, y * 0.03) - 0.62) * k * 1.4;
-			return grain(glow + cloud, x, y);
-		});
-		twinkle = [];
-		for (let i = 0; i < W / 8; i++) {
-			const x = Math.floor(hash(i, 1) * W);
-			const y = Math.floor(hash(i, 2) ** 1.4 * hz * 0.88);
-			if (!free(x, y)) continue;
-			still.set(x, y, hash(i, 3) > 0.9 ? 5 : 3);
-			if (hash(i, 4) > 0.72) twinkle.push([x, y, i]);
-		}
-		// What is left of a city, a long way behind the near ridge.
-		const far = (x: number) => 7 + noise(x * 0.008 + 20, 2) * 15 + noise(x * 0.05, 4) * 3;
-		for (let x = 0; x < W; x++) still.rect(x, hz - far(x), 1, far(x), (i, j) => (GRAIN[((j & 63) << 6) | (i & 63)] < 0.5 - (j - hz + far(x)) * 0.035 ? 1 : 0));
-		towers = [];
-		for (let i = 0; i < (wide ? 9 : 4); i++) {
-			const x = Math.round(W * (0.1 + hash(i, 50) * 0.86));
-			const w = 5 + Math.floor(hash(i, 51) * 8);
-			const h = 9 + hash(i, 52) * (wide ? 30 : 17);
-			const y = hz - far(x) - h + 5;
-			// Snapped off at an angle, floors showing.
-			for (let k = 0; k < w; k++) still.rect(x + k, y + k * (hash(i, 53) - 0.3) * 1.8, 1, h, k === 0 ? 2 : k === w - 1 ? 0 : 1);
-			for (let k = 4; k < h - 3; k += 4) if (hash(i, 60 + k) > 0.35) still.rect(x + 1, y + k + 3, w - 2, 1, 0);
-			towers.push([x + 2, Math.round(y), Math.max(1, Math.floor((Math.min(h, hz - y - 12) - 4) / 4))]);
-			if (hash(i, 54) > 0.6) still.line(x + w / 2, y, x + w / 2 + 2, y - 7, 1);
-		}
+		scene = desert(W, H, hz, wide, (x, y) => x < sign.x - 6 || x > sign.x + sign.w + 6 || y < sign.y - 6 || y > sign.y + sign.h + 6);
 		sky.W = W;
 		sky.hz = hz;
 		sky.s = ship.s;
@@ -191,13 +158,7 @@ function create(stage: Stage): World {
 		sky.y0 = wide ? 0 : sign.y + sign.h - 12;
 		// Room for something to land on the billboard without losing its head.
 		sky.perch = wide && sign.y > 36 * ship.s ? sign.perch : null;
-		sky.ridge = new Int16Array(W);
-		for (let x = 0; x < W; x++) {
-			const h = 3 + noise(x * 0.013, 5) * 11 + noise(x * 0.06, 9) * 3;
-			still.rect(x, hz - h, 1, h + 2, 0);
-			if (hash(x, 8) > 0.4) still.set(x, Math.round(hz - h), 2);
-			sky.ridge[x] = Math.round(hz - Math.max(h, far(x)));
-		}
+		sky.ridge = scene.ridge;
 	}
 
 	/* ---------------------------------------------------------------- signal */
@@ -272,9 +233,12 @@ function create(stage: Stage): World {
 	/** Where the light meets the sand. */
 	const pool = { x: 0, y: 0, r: 30 };
 	const next = bag();
-	type Load = Item & { state: 'up' | 'fall' | 'down'; vx?: number; /** Thrown out, rather than let go. */ out?: boolean };
+	type Load = Item & { state: 'up' | 'fall' | 'sink' | 'down'; /** Where and when the sand got hold of it again. */ from?: number; at?: number; heap?: Heap; vx?: number; /** Thrown out, rather than let go. */ out?: boolean };
 	let load: Load[] = [];
-	type Grit = { x: number; y: number; z: number; v: number; w: number; i: number };
+	/** Disturbed sand. It outlasts whatever disturbed it. */
+	let heaps: Heap[] = [];
+	/** `loose` grains run off something and ignore the beam. */
+	type Grit = { x: number; y: number; z: number; v: number; w: number; i: number; loose?: boolean };
 	let dust: Grit[] = [];
 	let grit = 0;
 	let lifts = 0;
@@ -361,7 +325,8 @@ function create(stage: Stage): World {
 			else if (a > 15) release();
 		} else if (ship.job === 'drop' && on && a > 1.2 && !load.some((q) => q.state === 'down')) {
 			release();
-			Object.assign(man, { state: 'walk', x: ship.tx + 17, dir: 1, hide: 0, peek: 0, walked: 0, lamp: 0, y: ship.ty });
+			// Knees first.
+			Object.assign(man, { state: 'walk', x: ship.tx + 17, dir: 1, hide: 0, peek: 0, walked: 0, lamp: 0, crouch: 0.6, stand: 1, y: ship.ty });
 		} else if (ship.job === 'dump' && on) {
 			// Everything it has picked up tonight, back where it came from.
 			if (junk > 0 && ship.open > 0.9 && a > 1 + (7 - junk) * 0.3) {
@@ -406,15 +371,22 @@ function create(stage: Stage): World {
 				q.z += q.v * dt;
 			} else if (q.state === 'fall') {
 				q.v -= 190 * dt;
-				const before = q.z;
 				q.z += q.v * dt;
 				q.x += (q.vx ?? 0) * dt;
-				// It lands, and the sand closes over it.
-				if (q.z < 0) {
-					if (before > 0) land(q);
-					q.v = Math.max(q.v, -26);
-					q.vx = 0;
+				// It sticks where it lands. If it was hardly out yet, it just stops.
+				const rest = half(q.kind) * 0.55;
+				if (q.z < rest && !person(q)) {
+					if (q.v < -34) land(q);
+					Object.assign(q, { state: 'sink', at: now, from: Math.min(rest, q.z - q.v * dt), held: q.age });
 				}
+			} else if (q.state === 'sink') {
+				// A moment to settle, and then the sand takes it: slowly, all at once, slowly.
+				const a = now - q.at!;
+				const deep = half(q.kind) * 1.4;
+				const k = smooth(0.25, 1.1 + (q.from! + deep) * 0.034, a);
+				q.z = lerp(q.from!, -deep, k + Math.sin(k * 19) * 0.018) - Math.sin(a * 21) * Math.exp(-a * 7) * 1.8;
+				q.tip = (q.seed > 0.5 ? 1 : -1) * (0.2 * k + Math.sin(a * 13) * Math.exp(-a * 5) * 0.06);
+				if (Math.random() < dt * 26 * (1 - k)) trickle(q, 1);
 			} else if (on) {
 				q.v += (-46 - q.v) * ease(2, dt);
 				// Set down, not dropped.
@@ -422,6 +394,19 @@ function create(stage: Stage): World {
 				q.z += Math.max(q.v, -Math.max(5, h * 2.2)) * dt;
 			}
 		}
+		for (const q of load) {
+			if (person(q)) continue;
+			// Sand piles up while it is coming through, and runs back once it is clear.
+			const r = half(q.kind);
+			if (!q.heap && Math.abs(q.z) < r * 1.45) heaps.push((q.heap = { x: q.x, y: q.y, w: 13 + r * 0.55, k: 0, seed: q.seed }));
+			if (!q.heap) continue;
+			const through = lifting || q.state !== 'up' ? 1 - smooth(r * 0.7, r * 1.5, Math.abs(q.z)) : 0.25;
+			if (q.state !== 'up') q.heap.x = q.x;
+			q.heap.k = Math.max(q.heap.k, q.heap.k + (through - q.heap.k) * ease(q.state === 'up' ? 2.4 : 7, dt));
+			if (q.state === 'up' && q.z > 0 && q.z < r * 2.6 && Math.random() < dt * 30) trickle(q, 1);
+		}
+		for (const h of heaps) h.k -= h.k * ease(load.some((q) => q.heap === h && Math.abs(q.z) < half(q.kind)) ? 0.4 : 1.1, dt);
+		heaps = heaps.filter((h) => h.k > 0.03 || load.some((q) => q.heap === h));
 		load = load.filter((q) => {
 			const high = q.y - q.z;
 			if (q.state === 'up') {
@@ -430,16 +415,18 @@ function create(stage: Stage): World {
 				ship.sink -= 14 + mass(q.kind) * 30;
 				return false;
 			}
-			if (q.kind === 'bomb' && q.state === 'fall' && now === blast.at) return false;
+			if (q.kind === 'bomb' && now === blast.at) return false;
+			if (q.state === 'sink') return q.z > -half(q.kind) * 1.32;
 			if (q.state === 'fall') {
 				// Let go of halfway up: the scavenger lands and carries on.
 				if (q.kind === 'man' && q.z < 15) {
 					puff(q.x, q.y, 10);
-					Object.assign(man, { state: 'walk', x: clamp(q.x, 60, W - 60), hide: 0, peek: 0, lamp: 0 });
+					// In a heap. He gets up, and looks for a light.
+					Object.assign(man, { state: 'walk', x: clamp(q.x, 60, W - 60), hide: 0, peek: 0, lamp: 0, crouch: 1.25, stand: 1 });
 					return false;
 				}
 				if (q.kind === 'sled' && q.z < 7) return false;
-				return q.z > -half(q.kind) * 1.3;
+				return true;
 			}
 			if (q.z > half(q.kind) * 0.8 + 0.6) return true;
 			puff(q.x, q.y, 12);
@@ -450,8 +437,12 @@ function create(stage: Stage): World {
 			const room = q.y - q.z - top;
 			const k = lerp(0.42, 1, smooth(0, 58, room)) * (wide ? 1 : 0.86);
 			const sway = Math.sin(q.age * 1.7 + q.seed * 6) * 2.5 * smooth(0, 40, q.z);
-			item(b, q, k, q.x + sway, q.state === 'fall' && !q.out ? -1e9 : top - HATCH.ry);
+			item(b, q, k, q.x + (q.state === 'sink' ? sway * Math.exp(-(now - q.at!) * 6) : sway), (q.state === 'fall' || q.state === 'sink') && !q.out ? -1e9 : top - HATCH.ry, person(q) ? q.y : q.y + 1);
 		}
+		for (const h of heaps) heap(b, h, (x, y) => {
+			for (const s of sets) if (s.y > h.y && Math.abs(x - s.x) < s.w / 2 && y > s.y - s.h + s.sink) return -1;
+			return lum[clamp(Math.round(h.y) - hz + 1, 0, H - hz - 1) * W + clamp(x, 0, W - 1)];
+		});
 		if (grip.on) {
 			if (grip.at < 0 && lifting) grip.at = now;
 			const g = grip.at < 0 ? 0 : now - grip.at;
@@ -476,7 +467,7 @@ function create(stage: Stage): World {
 			}
 		}
 		for (const d of dust) {
-			const inside = on && ship.job === 'lift' && Math.abs(d.x - ship.x) < pool.r * 1.2;
+			const inside = !d.loose && on && ship.job === 'lift' && Math.abs(d.x - ship.x) < pool.r * 1.2;
 			d.v += (inside ? 62 * d.w - d.v : -140) * (inside ? ease(1.4, dt) : dt);
 			d.z += d.v * dt;
 			if (inside) d.x += (ship.x - d.x) * ease(0.7, dt);
@@ -484,6 +475,12 @@ function create(stage: Stage): World {
 			if (d.w > 1.9) b.set(d.x + 1, d.y - d.z, d.i);
 		}
 		dust = dust.filter((d) => d.z >= 0 && d.y - d.z > top).slice(-160);
+	}
+	const person = (q: Load) => q.kind === 'man' || q.kind === 'sled';
+	/** Sand running off something, or down into where it went. */
+	function trickle(q: Load, n: number) {
+		const r = half(q.kind);
+		for (let i = 0; i < n; i++) dust.push({ x: q.x + (Math.random() - 0.5) * r * 1.3, y: q.y + Math.random() * 3, z: Math.max(2, q.z + (Math.random() - 0.7) * r * 0.8), v: 0, w: 1, i: Math.random() > 0.5 ? 4 : 3, loose: true });
 	}
 	/** Something hits the sand from a height. */
 	function land(q: Load) {
@@ -525,7 +522,9 @@ function create(stage: Stage): World {
 		/** On his feet: walking, looking up at something, or stopped with his head down. */
 		mood: 'go' as 'go' | 'look' | 'rest',
 		until: 9,
-		stand: 0, raise: 0, rest: 0,
+		stand: 0, raise: 0, rest: 0, crouch: 0,
+		/** What his lantern gives the sand: it follows the flame, a little late. */
+		glow: 1,
 		/** The robe, on a spring of its own. */
 		flow: 1.5, sway: 0
 	};
@@ -557,15 +556,18 @@ function create(stage: Stage): World {
 		man.y = line();
 		const hunted = ship.job === 'search';
 		if (man.state === 'hide') {
-			man.hide = Math.min(1, man.hide + dt / 1.05);
-			man.lamp = 0;
+			const was = man.hide;
+			man.hide = Math.min(1, man.hide + dt / 1.75);
+			// The hem comes down.
+			if (was < 0.93 && man.hide >= 0.93) puff(man.x + 9 * man.dir, man.y, 5);
+			man.lamp = Math.max(0, man.lamp - dt * 3.4);
 			// Wait until it has gone, then have a careful look.
 			if (hunted || a < 4) man.peek = Math.max(0, man.peek - dt * 5);
 			else if (now - ship.idle > 1.2) man.peek = Math.min(1, man.peek + dt * 1.6);
 			if (man.peek >= 1 && now - ship.idle > 4.4) man.state = 'wait';
 		} else if (man.state === 'wait') {
 			man.peek = Math.max(0, man.peek - dt * 3);
-			if (man.peek === 0) man.hide = Math.max(0, man.hide - dt / 1.5);
+			if (man.peek === 0) man.hide = Math.max(0, man.hide - dt / 2.1);
 			if (man.hide === 0) man.state = 'walk';
 		} else {
 			// He is in no hurry. He never has been.
@@ -591,8 +593,13 @@ function create(stage: Stage): World {
 				man.x += man.dir * -2;
 			}
 		}
-		if (man.state !== 'walk') Object.assign(man, { stand: man.stand * 0.9, raise: man.raise * 0.9, rest: man.rest * 0.9 });
-		scavenger(b, { ...man, t: stage.still ? stage.t : stage.now, wind: wind(stage.t, man.x) });
+		if (man.state !== 'walk') {
+			man.stand += (1 - man.stand) * ease(7, dt);
+			man.raise -= man.raise * ease(7, dt);
+			man.rest -= man.rest * ease(7, dt);
+		}
+		man.crouch = Math.max(0, man.crouch - dt / 1.1);
+		scavenger(b, { ...man, crouch: smooth(0, 1, man.crouch), t: stage.still ? stage.t : stage.now, wind: wind(stage.t, man.x) });
 		const k = scr.cell;
 		const x0 = man.dir > 0 ? man.x - 54 : man.x - 20;
 		stage.spot('man', x0 * k, (man.y - 40) * k, 74 * k, 44 * k);
@@ -602,6 +609,7 @@ function create(stage: Stage): World {
 	function grab() {
 		man.state = 'taken';
 		man.at = stage.now;
+		puff(man.x, man.y, 9);
 		const base = { v: 0, age: 0, seed: 0.7, state: 'up' as const };
 		load.push({ ...base, kind: 'man', x: man.x, y: man.y, z: 14 }, { ...base, kind: 'sled', x: man.x - 34 * man.dir, y: man.y, z: 6, seed: 0.2 });
 	}
@@ -619,7 +627,8 @@ function create(stage: Stage): World {
 		const glow = signal(SIGN).p * 3.2;
 		const br = pool.r;
 		// The scavenger's lantern.
-		const lamp = man.state === 'walk' ? man.lamp * (2.1 + man.raise * 0.5) * (0.92 + 0.16 * noise(now * 5, 2)) : 0;
+		man.glow += ((man.state === 'walk' || man.state === 'hide' ? man.lamp : 0) - man.glow) * ease(7, dt);
+		const lamp = man.glow * (2.1 + man.raise * 0.5) * (0.92 + 0.16 * noise(now * 5, 2));
 		// What the craft's own lamps throw down.
 		const below = line() + 8;
 		const hum = 0.42 + 0.14 * Math.sin(stage.t * 0.9);
@@ -631,7 +640,7 @@ function create(stage: Stage): World {
 				const k = j * W + x;
 				let l = 0.12 + near * 0.12 + signField[k] * glow;
 				for (let s = 0; s < TVS; s++) l += sets[s].field[k] * on[s];
-				if (lamp > 0) {
+				if (lamp > 0.02) {
 					const u = (x - lx) / 27;
 					const v = (j + hz - man.y) / 8;
 					const q = u * u + v * v;
@@ -649,7 +658,8 @@ function create(stage: Stage): World {
 					const q = u * u + v * v;
 					if (q < 9) shaft = Math.exp(-q * 0.9) * ship.beam * 4.4;
 				}
-				const c = grain((l + shaft) * ripple[k], x, j);
+				lum[k] = (l + shaft) * ripple[k];
+				const c = grain(lum[k], x, j);
 				b.d[(j + hz) * W + x] = shaft > l && c > 2 ? (c > 4 ? 7 : c > 3 ? HOT : HOT_DARK) : c;
 			}
 		}
@@ -757,10 +767,8 @@ function create(stage: Stage): World {
 			}
 		}
 		if (!spare && (i === 2 || i === 4)) {
-			// Cracked glass.
-			const kx = sx + sw * 0.8;
-			const ky = sy + sh * 0.25;
-			for (const [dx, dy] of [[7, -5], [-8, -4], [5, 9], [-4, 7]]) c.line(kx, ky, kx + dx, ky + dy, 1);
+			for (const run of CRACKS[i === 2 ? 0 : 1])
+				for (let q = 2; q < run.length; q += 2) c.line(sx + run[q - 2] * sw, sy + run[q - 1] * sh, sx + run[q] * sw, sy + run[q + 1] * sh, (x, y) => (glass(x, y) < 0.9 ? 1 : -1));
 		}
 		// Lean it, bury the base, throw sand against it.
 		const lift = s.lift + mole.bump(s.x, s.y);
@@ -808,7 +816,7 @@ function create(stage: Stage): World {
 					const t = (q / (r * 4)) * 6.28;
 					const px = Math.round(tx + Math.cos(t) * r);
 					const py = Math.round(y - h - 9 + Math.sin(t) * r);
-					if (py < hz && GRAIN[((py & 63) << 6) | (px & 63)] < 0.5 - r / H) b.set(px, py, r < H * 0.2 ? HOT : HOT_DARK);
+					if (py < hz && GRAIN[((py & 63) << 6) | (px & 63)] < (0.5 - r / H) * (1 - smooth(1.5, 2.4, a))) b.set(px, py, r < H * 0.2 ? HOT : HOT_DARK);
 				}
 			}
 		const k = scr.cell;
@@ -839,16 +847,7 @@ function create(stage: Stage): World {
 				if (!caught && s.lift < 0.4) s.lift = 0;
 			}
 
-			b.copy(still);
-			// Somebody still lives over there, and goes from floor to floor.
-			const round = Math.floor(stage.t / 31);
-			const [wx, wy, floors] = towers[Math.floor(hash(round, 40) * towers.length)];
-			const since = stage.t % 31;
-			if (since > 6 && since < 19 && Math.floor(since * 0.5) % 5 !== 2) b.rect(wx, wy + 5 + ((Math.floor(since / 4.4) + round) % floors) * 4, 2, 1, WARM);
-			for (const [x, y, i] of twinkle) {
-				const v = Math.sin(stage.t * (0.5 + hash(i, 5) * 0.8) + i);
-				b.set(x, y, v > 0.93 ? 7 : v > 0.5 ? 5 : v < -0.5 ? 2 : 3);
-			}
+			distance(b, scene, stage.t, WARM);
 			life.draw(b, sky, stage.dt);
 			stage.clearSpots();
 			if (!spare) drawMast();

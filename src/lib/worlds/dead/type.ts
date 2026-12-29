@@ -45,6 +45,7 @@ const SQUARE: Record<string, string> = {
 	W: '#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#',
 	Y: '#...#/#...#/#...#/.####/....#/....#/####.',
 	'2': '####./....#/....#/.####/#..../#..../#####',
+	'/': '....#/...#./...#./..#../.#.../.#.../#....',
 	'?': '####./....#/....#/..##./..#../...../..#..',
 	'.': '#',
 	',': '.#/#.',
@@ -105,7 +106,7 @@ function plate(w: number, h: number, s: number, cut: number, gap: number, space:
 const BIG = plate(12, 16, 3, 4, 3, 8);
 /** The same, for a phone, where it only has to be a little louder than the rest. */
 const SMALL = plate(9, 11, 2, 3, 2, 6);
-const BODY = font(SQUARE, 1, 4);
+export const BODY = font(SQUARE, 1, 4);
 const LEAD = 12;
 
 /** Everything the sign says, wrapped to a width. Positions from (0, 0). */

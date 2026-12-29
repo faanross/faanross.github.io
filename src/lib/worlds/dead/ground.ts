@@ -75,6 +75,37 @@ export class Weed {
 	}
 }
 
+/** Sand pushed up round something on its way out, or on its way back in. */
+export interface Heap {
+	x: number;
+	y: number;
+	/** Half its width. */
+	w: number;
+	/** 0 flat to 1 as high as it gets. */
+	k: number;
+	seed: number;
+}
+/** `light` is what the ground is getting at a point, negative where something stands in front. */
+export function heap(b: Pix, h: Heap, light: (x: number, y: number) => number) {
+	if (h.k < 0.03) return;
+	const w = h.w * (0.75 + 0.25 * h.k);
+	const x0 = Math.round(h.x);
+	const base = Math.round(h.y) + 2;
+	for (let i = -Math.ceil(w); i <= w; i++) {
+		const u = i / w;
+		const top = Math.round(((1 - u * u) * 6 + (noise(i * 0.28 + h.seed * 90, 7) - 0.5) * 5 * (1 - u ** 4)) * h.k);
+		for (let j = 0; j < top; j++) {
+			// Lit along the crest, and by the time it reaches the ground it is the ground.
+			const lit = j === top - 1 ? 1.35 : j === top - 2 ? 1.1 : lerp(0.95, 0.55, j / top);
+			const l = light(x0 + i, base - j);
+			if (l < 0) continue;
+			// Whatever it was catches some light, and throws a little back.
+			const v = Math.max(l * lit + (j === top - 1 ? 0.35 : 0), (j === top - 1 ? 1.7 : 0.75) * h.k);
+			b.set(x0 + i, base - j, clamp(Math.floor(v + GRAIN[(((base - j) & 63) << 6) | ((x0 + i) & 63)]), 0, 7));
+		}
+	}
+}
+
 /** Something long goes by under the sand. Nobody has seen the rest of it. */
 export class Mole {
 	on = false;

@@ -1,9 +1,6 @@
 <script lang="ts">
 	import { deadChannel } from '$lib/worlds/dead-channel';
-	import { palettesFor } from '$lib/worlds/palettes';
-	import World from '$lib/worlds/World.svelte';
-
-	const palette = palettesFor(deadChannel.id).find((p) => p.id === 'citrink')!;
+	import Scene from '$lib/worlds/Scene.svelte';
 </script>
 
 <svelte:head>
@@ -18,7 +15,7 @@
 	<!-- The scene needs JavaScript; without it the same words and links show as plain text. -->
 	<noscript>
 		<style>
-			.home .world {
+			.scene .world {
 				display: flex;
 				flex-wrap: wrap;
 				align-content: center;
@@ -26,25 +23,25 @@
 				padding: 24px;
 				overflow: auto;
 			}
-			.home canvas {
+			.scene canvas {
 				display: none !important;
 			}
-			.home .words,
-			.home a,
-			.home a span {
+			.scene .words,
+			.scene a,
+			.scene a span {
 				position: static !important;
 				width: auto !important;
 				height: auto !important;
 				clip-path: none !important;
 				white-space: normal !important;
 			}
-			.home .words {
+			.scene .words {
 				width: 100% !important;
 			}
-			.home .words p {
+			.scene .words p {
 				margin-top: 1em;
 			}
-			.home a {
+			.scene a {
 				color: #fcf660 !important;
 				text-decoration: underline !important;
 			}
@@ -52,21 +49,4 @@
 	</noscript>
 </svelte:head>
 
-<main class="home" style={palette.hex.map((h, i) => `--p${i}:${h}`).join(';')}>
-	<World def={deadChannel} {palette} />
-</main>
-
-<style>
-	.home {
-		position: fixed;
-		inset: 0;
-		background: var(--p0);
-		color: var(--p7);
-	}
-
-	/* Whatever the browser shows around the scene (notch, overscroll) matches the sky. */
-	:global(html:has(.home)),
-	:global(html:has(.home) body) {
-		background: #201533;
-	}
-</style>
+<Scene def={deadChannel} />
