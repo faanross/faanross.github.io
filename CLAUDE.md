@@ -12,27 +12,51 @@ is still in AntiSyphon's catalogue.
 
 | Path | Purpose |
 |------|---------|
-| `src/routes/+page.svelte` | Landing page: short bio, socials, course-archive note |
+| `src/routes/+page.svelte` | Landing page: the "Dead channel" scene (bio on the billboard, socials on the TVs) |
+| `src/lib/worlds/World.svelte` | Mounts a scene: canvas, the real links on top, plain-text fallback |
+| `src/lib/worlds/content.ts` | Every word and link on the homepage |
+| `src/lib/worlds/dead-channel.ts`, `src/lib/worlds/dead/` | The scene itself |
+| `src/lib/worlds/stage.ts`, `pixels.ts`, `palettes.ts` | Clock, pointer, links, pixel canvas, WebGL output, palettes |
 | `src/routes/+error.svelte` | 404/error page (old URLs land here) |
 | `src/routes/courses/course01/+page.svelte` | Course archive index (table of contents) |
 | `src/routes/courses/course01/*/+page.md` | Lessons (mdsvex, `layout: course01` in frontmatter) |
 | `src/lib/layouts/course01.svelte` | Lesson layout: breadcrumbs, prose and code styling |
-| `src/lib/components/EyeField.svelte` | Full-screen canvas of ASCII eyes |
+| `src/lib/components/EyeField.svelte` | Full-screen canvas of ASCII eyes (error page) |
 | `src/lib/eyes/field.ts` | The eye engine (layout, gaze, blinks, click wave) |
 | `src/lib/components/ScrollProgress.svelte` | Section dots on lesson pages |
 | `src/lib/utils/addCopyButtons.ts` | Adds copy buttons to every `<pre>` |
 | `src/lib/styles/global.css` | Tokens, Geist Mono `@font-face`, base styles |
 
+## The homepage scene
+
+- "Dead channel" in the Citrink palette: a night desert with a broken billboard, a saucer,
+  a reaper and six buried TVs. Drawn pixel by pixel into an indexed `Pix` buffer (tones 0-7
+  dark to light, 8-11 accents) and coloured in one WebGL2 pass (`PixelScreen`).
+- The words are drawn into the scene; `World.svelte` keeps a screen-reader copy and places the
+  real `<a>` elements over the drawing with `stage.place(id, ...)`. Change text or links only
+  in `content.ts`. Without WebGL2 or JavaScript the same words and links show as plain text.
+- `dead/` modules: `billboard`, `type` (lettering), `craft` (saucer), `pilot` (the six-eyed
+  alien), `cargo` (things the beam lifts), `scavenger` (the reaper), `walker` (war machine),
+  `sky`, `ground`, `channels` (what the TVs show), `wind`.
+- A press on the sand lifts something; a press on the sky only moves the saucer. When nobody
+  presses for a while the alien leans out.
+- Phones get their own, emptier composition (`spare` in `dead-channel.ts`): no war machine,
+  no radio mast. Check upright, sideways and desktop after any change.
+- Respects `prefers-reduced-motion` (a settled, still scene).
+- Never put new copy in the scene that is not in `content.ts`.
+
 ## The eye field
+
+Only the error page uses it now.
 
 - `<EyeField />` renders behind the page. Mark text blocks with `data-eye-avoid`: the
   big eye keeps clear of them; every other eye may sit behind them, dimmed to ~20%
   inside a soft invisible frame (`dimRects`/`dimAlpha` on the scene).
-- The homepage cast is `HOME_CAST` in `src/lib/eyes/field.ts` (design ids from the
+- The default cast is `HOME_CAST` in `src/lib/eyes/field.ts` (design ids from the
   catalogue in `src/lib/eyes/designs.ts`; `'C02:aion'` pins a palette). The big eye has a fixed anchor; the others
   are randomised per load and keep their places on resize.
 - `visible={false}` keeps the eyes hidden; flipping it to true fades them in, big
-  eye first, the rest staggered (the homepage does this after its typing intro).
+  eye first, the rest staggered.
 - A press anywhere (except links/buttons) calls `poke(x, y)`: an ASCII ping expands from
   the point and each eye turns toward it as the wave reaches it. Eyes close to the point
   flinch (blink).
@@ -47,5 +71,6 @@ is still in AntiSyphon's catalogue.
 
 - Dark only. Colours are CSS variables in `global.css`: `--bg`, `--fg`, `--fg-dim`,
   `--fg-faint`, `--line`, `--purple` (#bd93f9), `--yellow` (#f1fa8c).
-- Everything is set in Geist Mono (self-hosted in `static/fonts`, OFL licence alongside).
+- Everything except the homepage scene (its own pixel lettering and the Citrink palette) is set
+  in Geist Mono (self-hosted in `static/fonts`, OFL licence alongside).
 - Svelte 5 runes, TypeScript, no Tailwind.
