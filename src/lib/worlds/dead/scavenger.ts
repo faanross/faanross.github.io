@@ -2,6 +2,7 @@ import { WARM } from '../palettes.ts';
 import { type Pix } from '../pixels.ts';
 import { clamp, hash, lerp, noise, smooth } from '../stage.ts';
 import { metal } from './craft.ts';
+import { hood } from './hood.ts';
 
 /** Death, on a long night with not much to collect: he goes round picking up old televisions. */
 export interface Scavenger {
@@ -26,35 +27,14 @@ export interface Scavenger {
 	raise: number;
 	/** Stopped, head bowed. It has been a long shift. */
 	rest: number;
+	/** Which way the hood points: 0 ahead, 1 at us, 2 back over his shoulder. */
+	face: number;
 	/** How far the robe trails behind him, in pixels at the hem. */
 	flow: number;
 	wind: number;
 	t: number;
 }
 
-/**
- * Hood and face in one, because the one has to sit inside the other: the brim throws the
- * brow into shade, the near side of the cloth comes round over the cheek and the jaw, and
- * the far side shows as a lit edge behind it. The lantern is out in front, low down.
- */
-const COWL = [
-	'....33............',
-	'...32233..........',
-	'...212223333......',
-	'..21112222233.....',
-	'..211112222223....',
-	'.21111112222233...',
-	'.211111122233334..',
-	'.2111112300000034.',
-	'.2111123003344034.',
-	'.2111123034555024.',
-	'.2111123400500424.',
-	'.2111123500600524.',
-	'..211112366066424.',
-	'..211111236666034.',
-	'...2111112360604..',
-	'....21111123334...'
-];
 const KEY: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7 };
 /** The sled rides this far behind. */
 const TOW = 34;
@@ -68,6 +48,8 @@ interface Body {
 	wind?: number;
 	/** 0 upright, 1 folded up small inside his own robe. */
 	duck?: number;
+	/** Which way the hood points: 0 ahead, 1 at us, 2 back over his shoulder. */
+	face?: number;
 	t?: number;
 }
 
@@ -76,7 +58,7 @@ const FOLD = 15.6;
 
 /** Him alone, feet at (x, y), nothing drawn below `floor`. */
 export function figure(b: Pix, x: number, y: number, dir: number, m: Body, floor = 1e9) {
-	const { walked, stand = 0, raise = 0, rest = 0, flow = 0, duck = 0, t = 0 } = m;
+	const { walked, stand = 0, raise = 0, rest = 0, flow = 0, wind = 0, duck = 0, face = 0, t = 0 } = m;
 	const put = (ox: number, oy: number, i: number) => {
 		ox = Math.round(ox);
 		oy = Math.round(oy);
@@ -121,27 +103,55 @@ export function figure(b: Pix, x: number, y: number, dir: number, m: Body, floor
 			put(i, (j < 0 ? j * (1 - (duck * (FOLD - 3)) / 23) : j) - bob, clamp(c, 0, 4));
 		}
 	}
-	// A short cape, frayed, so the hood grows out of something. It lifts a little as he goes.
-	for (let j = -23; j <= -13; j++) {
-		const k = (j + 23) / 10;
-		const x0 = -4.8 - k * 1.5 - flow * k * 0.35 + wave(k * 0.4);
-		const x1 = 2.6 + Math.sqrt(k) * 2.3;
-		for (let i = Math.round(x0); i <= Math.round(x1); i++) {
+	// The hood runs down into a short mantle: gathered at the neck, frayed, and never quite still.
+	const drop = duck * FOLD;
+	// Where it is in his stride goes into the shape, not on top of it: see `hood`.
+	const rise = 0.6 * (go + Math.cos(ph * 2 - 0.3) * go);
+	for (let q = -25; q <= -12; q++) {
+		const j = q + rise;
+		const k = (j + 23) / 9;
+		if (k < 0) continue;
+		const x0 = -3.6 - k ** 0.7 * 3.4 - flow * k * 0.5 + wave(k * 0.6);
+		const x1 = 2.2 + Math.sqrt(k) * 2.2 + wave(k * 0.4 + 0.1) * 0.5;
+		const [a0, a1] = [Math.round(x0), Math.round(x1)];
+		// Two folds, from the neck to the hem.
+		const folds = [0.3, 0.62].map((q, n) => Math.round(lerp(x0, x1, q - 0.04 + k * 0.05 + Math.sin(t * 1.3 - k * 1.5 + n * 2) * 0.035)));
+		for (let i = a0; i <= a1; i++) {
 			const f = clamp((i - x0) / (x1 - x0), 0, 1);
-			const end = -17 + f * 2 + hash(Math.floor(f * 5.99), 77) * 2.4 + Math.sin(t * 2.1 - f * 3) * 0.5;
-			if (j > end) continue;
-			put(i, j - bob + duck * FOLD, j > end - 1 ? 0 : i === Math.round(x1) ? 4 : f > 0.7 ? 3 : i === Math.round(x0) || f > 0.38 ? 2 : 1);
+			// Five points to the hem, the longest down his back. The wind goes along it.
+			const point = Math.abs(((f * 4.6 + 0.3) % 1) - 0.5) * 2;
+			const end = -13.6 - f * 2.6 - point * 2.4 + Math.sin(t * 2.1 - f * 4) * 0.7 - Math.cos(ph * 2 - 1.8 - f) * 0.7 * go;
+			if (j > end + 1) continue;
+			// Under the edge it throws a shadow on the robe.
+			put(i, q + drop, j > end ? 0 : i === a1 ? (k > 0.25 ? 4 : 3) : i === a0 || j > end - 1 ? (f > 0.55 ? 3 : 2) : k > 0.12 && folds.includes(i) ? 1 : folds.includes(i - 1) && f > 0.4 ? 3 : 2);
 		}
 	}
-	// The hood tips back to look up and forward when he rests. The point has gone soft.
-	const tip = go * Math.cos(ph) * 0.7 - flow * 0.45 + Math.sin(t * 1.4) * 0.6;
-	const nod = rest * 0.16 - raise * 0.2 + duck * 0.14;
-	COWL.forEach((row, j) => {
-		const up = 15 - j;
-		const ox = Math.round(-9 + duck * 2 + up * nod + tip * Math.max(0, 1 - j / 4));
-		for (let i = 0; i < row.length; i++) if (KEY[row[i]] !== undefined) put(i + ox, j - 36 - bob + Math.round(rest * 2 - raise * 0.6 + duck * (FOLD + 5)), KEY[row[i]]);
-	});
+	hood((i, j, q) => put(i + 0.4 + duck * 3, j - 22 + Math.round(rest + drop + duck * 4), q), { face, nod: rest * 0.5 - raise * 0.38 + duck * 0.5, flow, ph, go, wind, t });
 	return bob;
+}
+
+/**
+ * An old one: ring, a little chimney, a tin roof, four panes held by thin bars, a foot. `y` is
+ * the top of the ring.
+ */
+const LANTERN = ['..#.#..', '...#...', '..###..', '.#####.', '#######', '.|ooo|.', '.|ooo|.', '.|ooo|.', '.|ooo|.', '..|o|..', '.#####.', '..###..'];
+export function lantern(b: Pix, x: number, y: number, tin: number, lamp: number, t: number) {
+	const glass = lamp > 0.5 ? WARM : lamp > 0.22 ? 4 : lamp > 0.08 ? 2 : 0;
+	LANTERN.forEach((row, j) => {
+		for (let i = 0; i < 7; i++) {
+			const c = row[i];
+			if (c === '.') continue;
+			// Tin catches the sky on top, and is dark underneath.
+			b.set(x - 3 + i, y + j, c === 'o' ? glass : c === '|' ? Math.max(1, tin - 1) : j === 4 || j === 10 ? tin : Math.max(1, tin - 1));
+		}
+	});
+	// A flame, not a bulb: it leans, and it is never the same height for long.
+	const lean = Math.round((noise(t * 5, 2) - 0.5) * 1.6);
+	if (lamp > 0.5) {
+		b.rect(x - 1, y + 7, 3, 2, 7);
+		b.set(x, y + 9, 7);
+		b.rect(x + lean, y + (noise(t * 7, 1) > 0.42 ? 5 : 6), 1, 2, 7);
+	} else b.rect(x, y + 7, 1, lamp > 0.22 ? 2 : 1, lamp > 0.22 ? 6 : 2);
 }
 
 /** A dead set, a bundle and a bent aerial on runners. */
@@ -212,7 +222,8 @@ export function scavenger(b: Pix, m: Scavenger) {
 		const bob = figure(b, x, y, dir, { ...m, duck }, y);
 		// Arm out, lantern swinging on a slow pendulum, or held up to see by.
 		const up = m.raise * 13;
-		const ay = Math.round(y - 18 - bob + drop - up * 0.55);
+		// Never so low that there is no room for the lantern under his hand.
+		const ay = Math.min(y - 14, Math.round(y - 18 - bob + drop - up * 0.55));
 		const hx = x + Math.round(lerp(lerp(15, 13, m.raise), 4, tuck)) * dir;
 		if (tuck < 0.97) {
 			// A sleeve several sizes too big, open at the wrist. The slack in it swings.
@@ -231,20 +242,13 @@ export function scavenger(b: Pix, m: Scavenger) {
 			}
 			const swing = Math.sin(m.walked * 0.42) * 0.22 * (1 - m.stand) + Math.sin(t * 1.9) * 0.08 + m.wind * 0.5;
 			const lx = Math.round(hx + Math.sin(swing) * 6 * (1 - tuck));
-			const ly = Math.min(ay + 3, y - 8);
+			const ly = ay + 2;
 			// Finger bones round the ring.
 			b.rect(hx - 1, ay, 3, 1, 6);
 			b.set(hx - dir, ay + 1, 6);
 			b.set(hx + dir, ay + 1, 5);
-			b.line(hx, ay + 1, lx, ly + 1, 3);
 			// It goes dim as it goes in, and it is cloth-coloured by the time it is gone.
-			const tin = tuck > 0.7 ? 2 : tuck > 0.4 ? 3 : 4;
-			b.rect(lx - 2, ly + 1, 5, 1, tin);
-			b.rect(lx - 2, ly + 7, 5, 1, tin);
-			b.rect(lx - 2, ly + 2, 5, 5, m.lamp > 0.5 ? WARM : m.lamp > 0.22 ? 4 : m.lamp > 0.08 ? 2 : 0);
-			// A flame, not a bulb.
-			if (m.lamp > 0.5) b.rect(lx - 1 + Math.round(noise(t * 5, 2) - 0.5), ly + 3, 3, noise(t * 7, 1) > 0.35 ? 3 : 2, 7);
-			else b.rect(lx - 1, ly + 4, m.lamp > 0.22 ? 3 : 1, m.lamp > 0.08 ? 2 : 1, m.lamp > 0.22 ? 6 : 2);
+			lantern(b, lx, ly, tuck > 0.7 ? 2 : tuck > 0.4 ? 3 : 4, m.lamp, t);
 			// Snuffed: a thread of smoke.
 			if (m.lamp < 0.3 && h > 0)
 				for (let q = 0; q < 9 * (1 - tuck); q++) b.set(lx + Math.sin(q * 0.7 + t * 3) * 1.4 + m.wind * q, ly - q * 2 - Math.floor((t * 9) % 2), q < 5 ? 3 : 2);
@@ -263,7 +267,7 @@ export function scavenger(b: Pix, m: Scavenger) {
 	const edge = Math.sin(Math.min(1, over * 1.04) * Math.PI) ** 0.7 * 27;
 	/** Where it stops lying on the sled and starts to be in the air. */
 	const hold = Math.min(0.42, (span / TARP) * 0.6);
-	const lift = Math.round(m.peek * 5);
+	const lift = Math.round(m.peek * 7);
 	for (let q = 0; q <= span; q++) {
 		const i = Math.round(back + q * dir);
 		const w = q / TARP;
@@ -307,10 +311,10 @@ export function scavenger(b: Pix, m: Scavenger) {
 		const look = Math.round(Math.sin(t * 1.9) * 2);
 		const gx = Math.round(x + 6 * dir) + look;
 		const see = (ox: number, oy: number, i: number) => oy < lift && b.set(gx + ox, y - oy, i);
-		for (let k = -3; k <= 3; k++) for (let j = 1; j <= 4; j++) see(k, j, j === 4 && Math.abs(k) < 3 ? 7 : 6);
+		// Eyes, nose and teeth, from the ground up. The brow stays under the tarp.
 		const open = hash(Math.floor(t * 2.3), 5) > 0.06;
-		const o = look > 0 ? 1 : 0;
-		for (const k of [-2, 1]) for (let q = 0; q < 4; q++) if (open) see(k + o + (q & 1), 2 + (q >> 1), 0);
-		see(o, 1, 0);
+		['.60606.', '.67776.', '6770776', open ? '6007006' : '6666666', '6007006', '6777776'].forEach((row, j) => {
+			for (let k = 0; k < 7; k++) if (row[k] !== '.') see(k - 3, j + 1, KEY[row[k]]);
+		});
 	}
 }

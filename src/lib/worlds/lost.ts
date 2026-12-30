@@ -112,7 +112,7 @@ function create(stage: Stage, digits: string, words: string): World {
 	let nextWeed = 9;
 	const weed = new Weed();
 	const pilot = new Pilot();
-	const ship = { x: 0, y: 0, s: 1, dip: 0, sink: 0, beam: 1, busy: 0.5, bank: 0 };
+	const ship = { x: 0, y: 0, s: 1, dip: 0, sink: 0, beam: 1, busy: 0.5 };
 	const pool = { x: 0, y: 0, r: 60 };
 	/** When it let go, and when anybody last did anything. */
 	let dropped = -99;
@@ -176,7 +176,6 @@ function create(stage: Stage, digits: string, words: string): World {
 		const v = (gx - ship.x) * 1.4;
 		ship.x += v * dt;
 		ship.y += (homeY() - ship.y) * ease(1.9, dt);
-		ship.bank = stage.still ? 0 : (noise(stage.t * 0.21, 4) - 0.5) * 0.05;
 		// It feels the weight come on, and go.
 		const load = pieces.reduce((a, p) => a + (!p.down && ship.beam > 0.5 ? 1 / n : 0), 0);
 		ship.sink += ((load * 6 - ship.dip) * 46 - ship.sink * 5.5) * dt;
@@ -298,7 +297,7 @@ function create(stage: Stage, digits: string, words: string): World {
 			blow(b, hz, stage.t, blown);
 			weed.draw(b, 1);
 			const c: Craft = {
-				x: Math.round(ship.x), y: Math.round(ship.y + ship.dip), z: ship.s, bank: ship.bank, vx: 0,
+				x: Math.round(ship.x), y: Math.round(ship.y + ship.dip), z: ship.s, vx: 0,
 				t: stage.t, open: 1, busy: ship.busy, wind: wind(stage.t, ship.x), pilot
 			};
 			hull(b, c);

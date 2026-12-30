@@ -636,8 +636,8 @@ export function item(b: Pix, q: Item, scale: number, x = q.x, ceil = -1e9, floor
 	if (q.kind === 'man' || q.kind === 'sled' || q.kind === 'kin') {
 		solo.clear();
 		if (q.kind === 'sled') sled(solo, MID, MID + 8, 1);
-		else if (q.kind === 'kin') hull(solo, { x: MID, y: MID, z: 0.31, bank: 0, vx: 0, t: q.age * 2, open: 0, busy: 1, wind: 0 });
-		else figure(solo, MID, MID + 17, 1, { walked: q.age * 14, t: q.age * 3, flow: Math.sin(q.age * 1.7) * 3 });
+		else if (q.kind === 'kin') hull(solo, { x: MID, y: MID, z: 0.31, vx: 0, t: q.age * 2, open: 0, busy: 1, wind: 0 });
+		else figure(solo, MID, MID + 17, 1, { walked: q.age * 14, t: q.age * 3, flow: Math.sin(q.age * 1.7) * 3, face: 1 + Math.sin(q.age * 1.3) * 0.7 });
 		for (let y = 0; y < big.h; y++) for (let i = 0; i < big.w; i++) big.d[y * big.w + i] = solo.d[Math.floor(y / S) * SIZE + Math.floor(i / S)];
 	} else kinds[q.kind].draw(new Pen(big), t);
 	const spin = kinds[q.kind]?.spin ?? (q.kind === 'man' ? 0.3 : 0.45);
