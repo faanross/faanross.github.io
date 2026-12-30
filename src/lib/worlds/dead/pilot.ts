@@ -287,11 +287,20 @@ export class Pilot {
 			const q = Math.hypot((x - bx) / 17, (y - by) / 15);
 			return y < by && GRAIN[((y & 63) << 6) | (x & 63)] < (1 - q) * 0.42 * door ? HOT_DARK : -1;
 		});
-		b.rect(bx - 9, by - 2, 18, 5, door > 0.1 ? WARM : 0);
+		// The opening is a slot in the shell, so it keeps to the shell's own line.
+		for (let x = Math.round(bx) - 9; x < bx + 9; x++) b.rect(x, Math.floor(shell(c, x)) - 1, 1, 4, door > 0.1 ? WARM : 0);
 		// The hatch cover, hinged on the dome side.
 		const a = clamp(door, 0, 1.15) * 1.95;
 		const hx = bx - d * 10;
-		for (let k = 0; k < 3; k++) b.line(hx - d * k, by, hx - d * k + d * Math.cos(a) * 17, by - Math.sin(a) * 17, [5, 3, 1][k]);
+		const hy = shell(c, hx) + 1;
+		const [tx, ty] = [hx + d * Math.cos(a) * 17, hy - Math.sin(a) * 17];
+		// Thick enough to be a door from any side.
+		const [nx, ny] = [-d * Math.sin(a) * 1.6, -Math.cos(a) * 1.6];
+		if (door > 0.04) {
+			b.poly([hx - nx, hy - ny, tx - nx, ty - ny, tx + nx, ty + ny, hx + nx, hy + ny], 2);
+			b.line(hx - nx, hy - ny, tx - nx, ty - ny, 5);
+			b.line(hx + nx, hy + ny, tx + nx, ty + ny, 1);
+		}
 		if (ch.out.v > 0.02) this.body(b, c, bx, by, now);
 	}
 
@@ -508,5 +517,5 @@ function sill(c: Craft, d: number): [number, number] {
 function shell(c: Craft, x: number) {
 	const o = (x - c.x) / c.z;
 	const cap = (r: number, h: number, y: number) => (Math.abs(o) < r ? y - h * Math.sqrt(1 - (o / r) ** 2) : 99);
-	return c.y + Math.min(cap(78, 31, 0), cap(96, 17.5, -5), 12) * c.z + (x - c.x) * c.bank;
+	return c.y + Math.min(cap(78, 31, 0), cap(96, 17.5, -5), 12) * c.z;
 }

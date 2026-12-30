@@ -3,15 +3,17 @@ import { HOT, HOT_DARK, WARM } from './palettes.ts';
 import { CLEAR, grain, GRAIN, icon, Pix, PixelScreen } from './pixels.ts';
 import { clamp, ease, hash, lerp, noise, smooth, type Stage, type World, type WorldDef } from './stage.ts';
 import { billboard, type Sign } from './dead/billboard.ts';
+import { Garage } from './dead/buggies.ts';
 import { bag, half, item, mass, type Item } from './dead/cargo.ts';
-import { CCTV, Channels } from './dead/channels.ts';
+import { Channels } from './dead/channels.ts';
 import { beam, cables, HATCH, hull, petals, type Craft } from './dead/craft.ts';
 import { density, desert, distance, dunes, measure, type Desert } from './dead/desert.ts';
 import { arm, blow, boom, heap, Mole, Weed, type Heap } from './dead/ground.ts';
+import { Mouse } from './dead/mouse.ts';
 import { Pilot } from './dead/pilot.ts';
 import { scavenger } from './dead/scavenger.ts';
+import { CARD, Tube } from './dead/shows.ts';
 import { SkyLife, type Sky } from './dead/sky.ts';
-import { AWAKE, walker, type Walker } from './dead/walker.ts';
 import { wind } from './dead/wind.ts';
 
 /**
@@ -22,7 +24,7 @@ export const deadChannel: WorldDef = {
 	id: 'dead-channel',
 	name: 'Dead channel',
 	kind: 'Stippled night desert',
-	toys: ['the sand', 'the craft', 'the reaper', 'war machine', 'radio mast', 'the pterodactyl'],
+	toys: ['the sand', 'the craft', 'the reaper', 'the buggies', 'the desert mouse', 'the television channels', 'radio mast', 'the pterodactyl'],
 	maxDpr: density,
 	create
 };
@@ -33,6 +35,8 @@ interface Tv {
 	y: number;
 	w: number;
 	h: number;
+	/** The strip of controls down the right. */
+	side: number;
 	/** Lean, in pixels of rise per pixel across. */
 	lean: number;
 	sink: number;
@@ -49,6 +53,8 @@ const CRACKS = [
 ];
 
 const TVS = 6;
+/** Stand-ins on a set's case for what shows through it: see `drawSet`. */
+const [BODY, GLASS, PANEL] = [252, 253, 254];
 /** The sign loses its signal along with the sets, and gets its own turn to come back. */
 const SIGN = TVS;
 
@@ -82,8 +88,8 @@ function create(stage: Stage): World {
 
 	const pulse = { x: 0, y: 0, at: -99 };
 	const mast = { x: 0, y: 0, h: 0, at: -99 };
-	const machine: Walker = { x: 0, y: 0, s: 1, a: 999, t: 0 };
-	let machineAt = -99;
+	/** Whoever is parked out there tonight. */
+	const garage = new Garage();
 
 	/* ---------------------------------------------------------------- layout */
 
@@ -104,14 +110,15 @@ function create(stage: Stage): World {
 			: wide
 			? [[0.12, 0.5, 0.09, 1], [0.27, 0.86, -0.07, 1.12], [0.43, 0.38, 0.05, 0.92], [0.585, 0.8, 0.1, 1.12], [0.745, 0.42, -0.1, 0.96], [0.895, 0.78, 0.06, 1.1]]
 			: [[0.18, 0.46, 0.08, 0.94], [0.5, 0.39, -0.05, 0.9], [0.82, 0.47, -0.09, 0.94], [0.2, 0.87, -0.07, 1.04], [0.51, 0.81, 0.06, 1], [0.81, 0.89, 0.09, 1.04]];
-		const small = low ? 0.72 : wide ? 1 : clamp(W / 320, 0.7, 0.86);
+		const small = low ? 0.83 : wide ? 1 : clamp(W / 290, 0.76, 0.92);
 		sets = spots.map(([x, y, lean, s], i) => {
 			const z = s * small;
 			const set: Tv = {
 				x: Math.round(W * x),
 				y: Math.round(hz + (H - hz) * y),
-				w: Math.round([54, 50, 52, 56, 48, 54][i] * z),
-				h: Math.round([41, 44, 39, 42, 45, 40][i] * z),
+				w: Math.round([64, 57, 62, 59, 60, 61][i] * z) + (spare ? 1 : 0),
+				h: Math.round([41, 42, 40, 41, 44, 40][i] * z),
+				side: spare ? 9 : Math.round(12 * z),
 				lean,
 				sink: [6, 9, 7, 5, 10, 7][i],
 				lift: 0,
@@ -140,7 +147,7 @@ function create(stage: Stage): World {
 		signField = new Float32Array(W * (H - hz));
 		ship.s = wide ? clamp(W / 720, low ? 0.58 : 0.8, 1.15) : clamp(W / 350, 0.55, 0.85);
 		Object.assign(mast, { x: Math.round(W * (wide ? 0.965 : 0.94)), y: hz + 2, h: Math.round(H * (wide ? 0.27 : 0.12)) });
-		Object.assign(machine, { x: Math.round(W * (wide ? 0.665 : 0.24)), y: hz + (wide ? 4 : 12), s: wide ? clamp(W / 720, low ? 0.6 : 0.8, 1.1) : clamp(W / 330, 0.55, 0.9) });
+		garage.place(W, Math.round(W * 0.655), hz + 6, clamp(W / 720, 0.8, 1.1));
 		paint();
 		sign.build(b, hz);
 		for (let j = 0; j < H - hz; j++) for (let k = 0; k < W; k++) signField[j * W + k] = sign.spill(k, j + hz);
@@ -220,7 +227,7 @@ function create(stage: Stage): World {
 	 * and `go` only wants to be somewhere else. */
 	type Job = 'rest' | 'go' | 'lift' | 'search' | 'drop' | 'dump';
 	const ship = {
-		x: 0, y: 0, vx: 0, s: 1, bank: 0,
+		x: 0, y: 0, vx: 0, s: 1,
 		job: 'rest' as Job,
 		tx: 0, ty: 0,
 		/** When it got to where it was going, and when it was last busy. */
@@ -288,7 +295,6 @@ function create(stage: Stage): World {
 		ship.vx += (want - ship.vx) * ease(3.4, dt);
 		ship.x += ship.vx * dt;
 		ship.y += (gy - ship.y) * ease(1.9, dt);
-		ship.bank += (clamp(ship.vx * 0.00055, -0.11, 0.11) + (noise(stage.t * 0.21, 4) - 0.5) * 0.03 - ship.bank) * ease(4, dt);
 
 		const near = Math.abs(ship.tx - ship.x) < (ship.job === 'search' ? 26 : 7) && Math.abs(ship.vx) < 40;
 		if (!rest && !near && ship.there < 0) ship.idle = now;
@@ -500,7 +506,7 @@ function create(stage: Stage): World {
 
 	function drawCraft() {
 		const c: Craft = {
-			x: Math.round(ship.x), y: Math.round(ship.y + ship.dip), z: ship.s, bank: ship.bank, vx: ship.vx,
+			x: Math.round(ship.x), y: Math.round(ship.y + ship.dip), z: ship.s, vx: ship.vx,
 			t: stage.t, open: ship.open, busy: ship.busy, wind: wind(stage.t, ship.x), pilot
 		};
 		hull(b, c);
@@ -519,9 +525,13 @@ function create(stage: Stage): World {
 		x: 0, y: 0, dir: 1, walked: 0, hide: 0, peek: 0, lamp: 1,
 		state: 'walk' as 'walk' | 'hide' | 'wait' | 'taken' | 'gone' | 'drop',
 		at: -99,
-		/** On his feet: walking, looking up at something, or stopped with his head down. */
-		mood: 'go' as 'go' | 'look' | 'rest',
-		until: 9,
+		/** On his feet: walking, looking up, stopped with his head down, or having a look round. */
+		mood: 'go' as 'go' | 'look' | 'rest' | 'round',
+		since: 0, until: 9,
+		/** 0 straight ahead, 1 at us, 2 behind him. */
+		face: 0,
+		/** How long somebody has been pointing at him, and how long since. */
+		seen: 0, unseen: 9,
 		stand: 0, raise: 0, rest: 0, crouch: 0,
 		/** What his lantern gives the sand: it follows the flame, a little late. */
 		glow: 1,
@@ -570,17 +580,32 @@ function create(stage: Stage): World {
 			if (man.peek === 0) man.hide = Math.max(0, man.hide - dt / 2.1);
 			if (man.hide === 0) man.state = 'walk';
 		} else {
-			// He is in no hurry. He never has been.
+			// He is in no hurry, but he keeps moving. Every so often he stops to see who is there.
 			if (stage.t > man.until) {
-				man.mood = man.mood !== 'go' ? 'go' : Math.random() > 0.5 ? 'look' : 'rest';
-				man.until = stage.t + (man.mood === 'go' ? 9 + Math.random() * 14 : man.mood === 'look' ? 3 + Math.random() * 2 : 5 + Math.random() * 5);
+				const p = Math.random();
+				man.mood = man.mood !== 'go' ? 'go' : p > 0.42 ? 'round' : p > 0.2 ? 'look' : 'rest';
+				man.since = stage.t;
+				man.until = stage.t + (man.mood === 'go' ? 16 + Math.random() * 15 : man.mood === 'round' ? 6.2 : 2.5 + Math.random() * 1.5);
 			}
-			const up = man.mood === 'look' || stage.over === 'man' || (Math.abs(ship.x - man.x) < 75 * ship.s && ship.y > H * 0.2 && Math.abs(ship.vx) > 14);
-			const tired = man.mood === 'rest' && !up;
-			man.stand += (+(up || tired) - man.stand) * ease(4, dt);
-			man.raise += (+up - man.raise) * ease(3.2, dt);
+			// Point at him and he looks back, for a moment. Then he has work to do.
+			if (stage.over === 'man') {
+				man.seen += dt;
+				man.unseen = 0;
+			} else if ((man.unseen += dt) > 1.5) man.seen = 0;
+			const met = stage.over === 'man' && man.seen < 3.2;
+			const loud = !spare && garage.loud && Math.abs(garage.x - man.x) < 120;
+			const over = Math.abs(ship.x - man.x) < 75 * ship.s && ship.y > H * 0.2 && Math.abs(ship.vx) > 14;
+			const m = stage.t - man.since;
+			const round = man.mood === 'round' && !met;
+			const up = !met && (man.mood === 'look' || over);
+			const tired = man.mood === 'rest' && !up && !met;
+			man.stand += (+(up || tired || met || round || loud) - man.stand) * ease(4, dt);
+			man.raise += (+(up || (round && m > 1.2 && m < 3)) * (up ? 1 : 0.45) - man.raise) * ease(3.2, dt);
 			man.rest += (+tired - man.rest) * ease(3, dt);
-			const go = stage.dt * 7.5 * smooth(0, 1, man.lamp) * (1 - smooth(0, 0.9, man.stand));
+			// Over his shoulder first, and then, slowly, at you.
+			const face = met ? 1 : loud ? ((garage.x - man.x) * man.dir < 0 ? 2 : 0) : round ? (m < 0.7 ? 0 : m < 2.6 ? 2 : m < 5.6 ? 1 : 0) : 0;
+			man.face += clamp(face - man.face, -3.4 * dt, 3.4 * dt);
+			const go = stage.dt * 9 * smooth(0, 1, man.lamp) * (1 - smooth(0, 0.9, man.stand));
 			man.lamp = Math.min(1, man.lamp + dt * 0.9);
 			man.x += man.dir * go;
 			man.walked += go;
@@ -597,6 +622,7 @@ function create(stage: Stage): World {
 			man.stand += (1 - man.stand) * ease(7, dt);
 			man.raise -= man.raise * ease(7, dt);
 			man.rest -= man.rest * ease(7, dt);
+			man.face -= clamp(man.face, -5 * dt, 5 * dt);
 		}
 		man.crouch = Math.max(0, man.crouch - dt / 1.1);
 		scavenger(b, { ...man, crouch: smooth(0, 1, man.crouch), t: stage.still ? stage.t : stage.now, wind: wind(stage.t, man.x) });
@@ -622,7 +648,7 @@ function create(stage: Stage): World {
 		const flicker = 0.8 + 0.2 * hash(Math.floor(now * 14), 5);
 		const on = sets.map((s, i) => {
 			const g = signal(i);
-			return g.p * (g.snow ? flicker : 1) * 3.5 * (1 - s.lift * 0.02) + (links.get(s)!.id === stage.hover ? 1.7 : 0);
+			return g.p * (g.snow ? flicker : 1) * shine[i] * 3.5 * (1 - s.lift * 0.02) + (links.get(s)!.id === stage.hover ? 1.7 : 0);
 		});
 		const glow = signal(SIGN).p * 3.2;
 		const br = pool.r;
@@ -634,6 +660,7 @@ function create(stage: Stage): World {
 		const hum = 0.42 + 0.14 * Math.sin(stage.t * 0.9);
 		const bang = now - blast.at < 1.6 ? Math.exp(-(now - blast.at) * 3.2) * (stage.still ? 1.5 : 4.2) : 0;
 		const lx = man.x + 15 * man.dir;
+		const beams = spare ? { x: 0, y: 0, power: 0 } : garage.beams;
 		for (let j = 0; j < n; j++) {
 			const near = j / n;
 			for (let x = 0; x < W; x++) {
@@ -649,6 +676,12 @@ function create(stage: Stage): World {
 				const du = (x - ship.x) / (105 * ship.s);
 				const dv = (j + hz - below) / 15;
 				if (du * du < 3 && dv * dv < 5) l += Math.exp(-du * du * 1.4 - dv * dv) * hum;
+				if (beams.power > 0.02) {
+					const u = (x - beams.x) / 46;
+					const v = (j + hz - beams.y) / 7;
+					const q = u * u + v * v;
+					if (q < 6) l += Math.exp(-q) * beams.power;
+				}
 				if (mole.on) l = Math.max(0, l + mole.swell(x, j + hz) * (0.5 + l * 0.3));
 				if (bang) l += Math.exp(-(((x - blast.x) / 150) ** 2) - ((j + hz - blast.y) / 46) ** 2) * bang;
 				let shaft = 0;
@@ -667,30 +700,55 @@ function create(stage: Stage): World {
 
 	const weed = new Weed();
 	const mole = new Mole();
+	const mouse = new Mouse();
 	let blown = 0;
 	let nextUp = 24;
+	let nextMouse = 13;
 
 	/** One thing at a time down here too, and nothing while the craft is at work. */
 	function stirGround() {
 		blown += stage.dt * (6 + 130 * wind(stage.t));
 		weed.step(stage.dt, stage.t, W);
 		mole.step(stage.dt, W);
-		if (stage.t < nextUp || ship.job !== 'rest' || weed.on || mole.on) return;
+		if (mouse.step(stage.dt, hz + 24, H)) puff(mouse.x, mouse.y, 2);
+		// The buggy, the light, whatever is going by under there: all good reasons to leave.
+		if (ship.beam > 0.5) mouse.scare(ship.tx, ship.ty, W, 60);
+		if (mole.on) mouse.scare(mole.x, mole.y, W, 40);
+		// Now and then, counted from when it was last seen.
+		if (mouse.on) nextMouse = stage.t + 45 + Math.random() * 50;
+		else if (!stage.still && stage.t > nextMouse && !weed.on && !mole.on && ship.job === 'rest') {
+			// It likes to stop for a minute in front of something that is on.
+			const seat = sets[Math.floor(Math.random() * TVS)];
+			const free = () => ({ x: W * (0.15 + Math.random() * 0.7), y: hz + (H - hz) * (0.35 + Math.random() * 0.6), stay: 1.4 + Math.random() * 2 });
+			mouse.start(W, [{ x: Math.round(seat.x - seat.side / 2 + (Math.random() - 0.5) * seat.w * 0.4), y: Math.min(H - 3, seat.y + 9), stay: 4.5 + Math.random() * 3.5, watch: true }, ...(spare || Math.random() > 0.4 ? [] : [free()])]);
+		}
+		if (stage.t < nextUp || ship.job !== 'rest' || weed.on || mole.on || mouse.on) return;
 		nextUp = stage.t + (spare ? 50 : 26) + Math.random() * 30;
 		if (spare || Math.random() > 0.42) weed.start(Math.round(hz + (H - hz) * 0.63));
 		else mole.start(W, Math.round(hz + (H - hz) * (Math.random() > 0.5 ? 0.3 : 0.66)));
 	}
 
+	function drawMouse() {
+		if (!mouse.on) return;
+		const x = clamp(Math.round(mouse.x), 0, W - 1);
+		mouse.draw(b, lum[clamp(Math.round(mouse.y) - hz, 0, H - hz - 1) * W + x] / 2);
+		const k = scr.cell;
+		stage.spot('mouse', (mouse.x - 13) * k, (mouse.y - mouse.z - 18) * k, 26 * k, 22 * k);
+	}
+
 	/* ------------------------------------------------------------ the televisions */
 
-	const tv = new Channels();
+	const tv = new Channels(TVS);
+	const tube = new Tube();
 	/** A small copy of the last frame, for the set that picks up its own signal. */
 	const feed = new Pix(56, 40);
-	/** Nothing wrong with it, nobody pointing at it, and on the ground. */
-	const idle = (i: number) => {
+	const works = (i: number) => {
 		const g = signal(i);
-		return !g.snow && g.p > 0.9 && sets[i].lift < 1 && stage.hover !== links.get(sets[i])!.id;
+		return !g.snow && g.p > 0.9;
 	};
+	const wanted = (i: number) => stage.hover === links.get(sets[i])!.id;
+	/** How bright each picture is, next to its usual one. The sand gets that too. */
+	const shine = new Array<number>(TVS).fill(1);
 
 	function drawSet(s: Tv, i: number) {
 		const l = links.get(s)!;
@@ -699,6 +757,11 @@ function create(stage: Stage): World {
 		const t = Math.floor(stage.now * 15);
 		const { w, h } = s;
 		const c = new Pix(w + 30, h + 34).clear();
+		// The case leans, a pixel at a time, and that would cut anything on it into strips. So the
+		// picture and the controls are drawn level, on a sheet of their own, and show through.
+		const level = new Pix(c.w, c.h).clear();
+		/** How far the level sheet runs past what is cut out for it, above and below. */
+		const over = 4;
 		const ox = 15;
 		const oy = 28;
 		// Bent aerial.
@@ -713,57 +776,64 @@ function create(stage: Stage): World {
 		if (i % 2 === 0 && !spare) c.line(ax + 2, oy, ax + 13 + whip * 0.8, oy - 14 - i * 2, 2);
 		// Case: dark, chipped, lit only by its own tube.
 		c.rect(ox, oy, w, h, 0);
-		c.rect(ox + 1, oy + 1, w - 2, h - 2, (x, y) => grain(0.8 + noise(x * 0.2 + i * 9, y * 0.2) * 0.9, x, y));
+		c.rect(ox + 1, oy + 1, w - 2, h - 2, BODY);
 		c.rect(ox + 1, oy, w - 2, 1, 3);
 		c.rect(ox, oy + 1, 1, h, 2);
-		const side = i % 2 || spare ? 0 : 11; // some have a control strip
-		const sx = ox + 4;
-		const sy = oy + 4;
-		const sw = w - 8 - side;
-		const sh = h - 9 - Math.max(0, s.sink - 7);
+		const { side } = s;
+		const rim = spare ? 3 : 4;
+		const sx = ox + rim;
+		const sy = oy + rim;
+		const sw = w - rim * 2 - side;
+		const sh = h - rim * 2 - 1 - Math.max(0, s.sink - 7);
 		c.rect(sx - 1, sy - 1, sw + 2, sh + 2, 0);
-		if (side) {
-			c.ellipse(ox + w - 7, oy + 9, 3, 3, 0);
-			c.ellipse(ox + w - 7, oy + 9, 2, 2, 3);
-			c.ellipse(ox + w - 7, oy + 18, 3, 3, 0);
-			c.set(ox + w - 8, oy + 17, 4);
-			for (let k = 0; k < 4; k++) c.rect(ox + w - 10, oy + 24 + k * 2, 6, 1, 0);
-		} else c.rect(ox + w - 9, oy + h - 4, 3, 1, p > 0.3 ? HOT : 1);
-		// Tube.
 		const lit = p > 0.3;
+		const px = ox + w - side - 1;
+		c.rect(px, oy + 2, side, h - s.sink - 3, PANEL);
+		controls(level, px, oy + 2, side, h - s.sink - 3, i, lit);
+		// Tube.
 		const tint = [6, HOT, 6, WARM, 6, 6][SOCIALS.indexOf(l)];
-		const noisy = snow > 0.5 || hash(Math.floor(stage.t * 3), i + 20) > 0.992 || (hover && stage.now % 0.9 < 0.12);
-		const away = lit && !noisy && tv.set === i;
+		const on = lit && snow < 0.5 ? tv.look(i, stage.now) : null;
+		const noisy = snow > 0.5 || (on === 'snow' && !stage.still) || (!on && (hash(Math.floor(stage.t * 3), i + 20) > 0.992 || (hover && stage.now % 0.9 < 0.12)));
+		const away = !noisy && on !== null && on !== 'snow';
+		let mean = 1;
+		if (away) {
+			// Under reduced motion, the best moment of it.
+			on.show.draw(tube, stage.still ? on.show.len * 0.62 : on.t, feed);
+			mean = 0.3 + (tube.p.d.reduce((q, v) => q + v, 0) / tube.p.d.length) * 0.17;
+		}
+		shine[i] += (mean - shine[i]) * ease(14, dt);
+		const slide = Math.max(tear, on || stage.still ? 0 : tv.settle(i, stage.now));
 		const roll = (stage.t * 13 + i * 17) % (sh + 26);
 		const cx = sx + sw / 2;
 		const cy = sy + sh / 2;
 		const glass = (x: number, y: number) => ((x + 0.5 - cx) / (sw / 2)) ** 6 + ((y + 0.5 - cy) / (sh / 2)) ** 6;
 		c.rect(sx, sy, sw, sh, (x, y) => {
-			const u = (x + 0.5 - cx) / (sw / 2);
-			const v = (y + 0.5 - cy) / (sh / 2);
 			const edge = glass(x, y);
 			if (edge > 1.25) return 0;
-			if (!lit) return grain(0.7 + (u < -0.3 && v < -0.2 ? 1.2 : 0), x, y);
+			if (!lit || noisy) return GLASS;
+			if (away) return edge > 0.86 ? 1 : GLASS;
+			return edge > 0.72 ? (tint >= 8 ? tint + 1 : 4) : GLASS;
+		});
+		level.rect(sx, sy - over, sw, sh + over * 2, (x, y) => {
+			if (!lit) return grain(0.7 + (x < cx - sw * 0.15 && y < cy - sh * 0.1 ? 1.2 : 0), x, y);
 			if (noisy) return hash(x + t * 7, y * 3 + t) > 0.55 / Math.max(0.55, p) ? (hash(x, y + t) > 0.7 ? 7 : 5) : 1;
 			const band = Math.abs(y - sy - roll) < 5 ? 1 : 0;
 			if (away) {
-				const v1 = edge > 0.8 ? 1 : tv.tone(u, v, stage.t, feed);
-				if (v1 === null) return hash(x + t * 7, y * 3 + t) > 0.5 ? 6 : 1;
-				return (y + band) & 1 || v1 < 2 ? v1 : v1 - 1;
+				const v = tube.p.get(clamp(Math.floor(x + 0.5 - cx + CARD.w / 2), 0, CARD.w - 1), clamp(Math.floor(y + 0.5 - cy + CARD.h / 2), 0, CARD.h - 1));
+				return v > 4 && !((y + band) & 1) ? v - 1 : v;
 			}
-			if (edge > 0.72) return tint >= 8 ? tint + 1 : 4;
 			if (hover) return 7;
 			return (y + band) & 1 ? tint : tint === 6 ? (band ? 7 : 5) : tint;
 		});
-		if (lit && !away && !(noisy && snow > 0.5)) {
-			const g = icon(l.id, sh > 30 && sw > 34 ? 20 : 16);
+		if (lit && !away && !(noisy && (snow > 0.5 || on))) {
+			const g = icon(l.id, sh > 27 && sw > 34 ? 20 : 16);
 			const x0 = Math.round(cx - g.w / 2 + (noisy ? (hash(t, i) - 0.5) * 4 : 0));
 			// Out of hold the picture rolls round the tube and each strip lags the last.
-			const y0 = Math.round(cy - g.h / 2 + tear * sh * 2.2);
+			const y0 = Math.round(cy - g.h / 2 + slide * sh * 2.2);
 			for (let y = 0; y < g.h; y++) {
 				const yy = sy + ((((y0 + y - sy) % sh) + sh) % sh);
-				const slip = Math.round(tear * Math.sin(y * 0.5 + stage.now * 21) * 9);
-				for (let x = 0; x < g.w; x++) if (g.d[y * g.w + x] && glass(x0 + x + slip, yy) < 0.8) c.set(x0 + x + slip, yy, 0);
+				const slip = Math.round(slide * Math.sin(y * 0.5 + stage.now * 21) * 9);
+				for (let x = 0; x < g.w; x++) if (g.d[y * g.w + x] && glass(x0 + x + slip, yy) < 0.8) level.set(x0 + x + slip, yy, 0);
 			}
 		}
 		if (!spare && (i === 2 || i === 4)) {
@@ -775,19 +845,74 @@ function create(stage: Stage): World {
 		const top = s.y - h + s.sink - oy;
 		const x0 = s.x - Math.round(w / 2) - ox;
 		const sway = Math.sin(stage.now * 2.3 + i) * 0.06 * smooth(1, 14, lift);
+		const drop = (k: number) => Math.round((k - c.w / 2) * (s.lean + sway) - lift);
+		const rest = [Math.round(-lift), drop(cx), drop(px + side / 2)];
 		for (let k = 0; k < c.w; k++) {
-			const dy = Math.round((k - c.w / 2) * (s.lean + sway) - lift);
+			const dy = drop(k);
 			const sand = s.y + Math.round(noise(k * 0.11 + i * 7, 3) * 5 - 2 + Math.abs(k / c.w - 0.5) * -5);
 			for (let j = 0; j < c.h; j++) {
 				const v = c.d[j * c.w + k];
 				if (v === CLEAR) continue;
 				const y = top + j + dy;
 				if (lift < s.sink + 3 && y > sand) break;
-				b.set(x0 + k, y, v);
+				if (v < BODY) b.set(x0 + k, y, v);
+				else {
+					const q = j + dy - rest[v - BODY];
+					b.set(x0 + k, y, v === BODY ? grain(0.8 + noise(k * 0.2 + i * 9, q * 0.2) * 0.9, k, q) : level.get(k, q));
+				}
 			}
 		}
 		const k = scr.cell;
-		stage.place(l.id, (s.x - w / 2 - 2) * k, (s.y - h + s.sink - 3 - lift) * k, (w + 4) * k, (h - s.sink + 6) * k);
+		const y = (s.y - h + s.sink - 3 - lift) * k;
+		const tall = (h - s.sink + 6) * k;
+		// The glass is the link. The strip beside it is only a television.
+		const seam = s.x + w / 2 - side - 1;
+		stage.place(l.id, (s.x - w / 2 - 2) * k, y, (w - side + 1) * k, tall);
+		stage.spot(`tv${i}`, seam * k, y, Math.max(side + 4, 30 / k) * k, tall);
+	}
+
+	/** The strip down the side. Three makes of set, one idea: a knob that finds something else. */
+	function controls(c: Pix, x: number, y: number, w: number, h: number, i: number, lit: boolean) {
+		const { dial, show } = tv.slots[i];
+		const over = stage.over === `tv${i}`;
+		const face = over ? 3 : 2;
+		// A little taller than it needs to be: the case leans, and this does not.
+		c.rect(x, y - 3, w, h + 6, (px, py) => (px === x ? 0 : px === x + 1 ? face : grain(1.15 + noise(px * 0.3, py * 0.15 + i * 5) * 0.8, px, py)));
+		const mid = x + 1 + (w - 1) / 2;
+		const knob = (ky: number, r: number, a: number) => {
+			c.ellipse(mid, ky, r + 1, r + 1, 0);
+			c.ellipse(mid, ky, r, r, over ? 5 : 3);
+			c.line(mid, ky, mid + Math.sin(a) * (r - 0.5), ky - Math.cos(a) * (r - 0.5), over ? 7 : 6);
+		};
+		const r = w > 10 ? 3.5 : 2.6;
+		const a = dial * 0.785 - 0.8 + i;
+		const make = i % 3;
+		const lamp = (px: number, py: number) => c.rect(px, py, 2, 1, lit ? (show ? 7 : HOT) : 1);
+		if (make === 0) {
+			// Two knobs and a grille.
+			knob(y + r + 3, r, a);
+			knob(y + r * 3 + 5, r - 1, -a * 0.6);
+			for (let q = y + r * 4 + 8; q < y + h - 4; q += 2) c.rect(x + 3, q, w - 4, 1, 0);
+			lamp(mid - 1, y + h - 2);
+		} else if (make === 1) {
+			// A dial with a needle in it, and one knob to move it.
+			const tall = Math.max(7, Math.round(h * 0.36));
+			c.rect(x + 3, y + 3, w - 4, tall, 0);
+			for (let q = 1; q < tall; q += 2) c.rect(x + w - 3, y + 3 + q, 1, 1, lit ? 4 : 1);
+			const at = 0.5 - 0.5 * Math.cos(dial * 0.9 + i);
+			c.rect(x + 3, y + 4 + Math.round(at * (tall - 3)), w - 5, 1, lit ? 7 : 2);
+			knob(y + tall + r + 6, r, a);
+			lamp(mid - 1, y + h - 2);
+		} else {
+			// Push buttons. One of them is always in.
+			const n = Math.max(3, Math.floor((h - r * 2 - 8) / 3));
+			const down = ((Math.round(dial) % n) + n) % n;
+			for (let q = 0; q < n; q++) {
+				c.rect(x + 3, y + 3 + q * 3, w - 4, 2, q === down ? (lit ? 6 : 3) : over ? 4 : 3);
+				if (q !== down) c.rect(x + 3, y + 4 + q * 3, w - 4, 1, 1);
+			}
+			knob(y + h - r - 3, r, a);
+		}
 	}
 
 	/* ------------------------------------------------------------- what else is here */
@@ -823,13 +948,11 @@ function create(stage: Stage): World {
 		stage.spot('mast', (x - 14) * k, (y - h - 14) * k, 26 * k, (h + 16) * k);
 	}
 
-	function drawMachine() {
-		machine.a = stage.now - machineAt;
-		machine.t = stage.t;
-		machine.near = stage.over === 'machine';
-		const r = walker(b, machine);
+	function drawBuggy() {
+		garage.step(dt, stage.now, stage.over === 'buggy');
+		const r = garage.draw(b, stage.now, wind(stage.t, garage.x));
 		const k = scr.cell;
-		stage.spot('machine', r.x * k, r.y * k, r.w * k, r.h * k);
+		if (r) stage.spot('buggy', r.x * k, r.y * k, r.w * k, r.h * k);
 	}
 
 	return {
@@ -839,7 +962,7 @@ function create(stage: Stage): World {
 			clock = stage.now;
 			fly();
 			stirGround();
-			if (!stage.still) tv.step(stage.t, idle);
+			tv.step(stage.now, dt, works, wanted, !stage.still);
 			const pulling = ship.job === 'lift' && ship.beam > 0.75;
 			for (const s of sets) {
 				const caught = pulling && Math.abs(s.x - ship.x) < s.w * 0.55 && Math.abs(s.y - ship.ty) < 26;
@@ -854,16 +977,17 @@ function create(stage: Stage): World {
 			drawGround();
 			blow(b, hz, stage.t, blown);
 			mole.spray(b, stage.t);
-			if (!spare) drawMachine();
+			if (!spare) drawBuggy();
 			const g = signal(SIGN);
 			const k = scr.cell;
 			// The loose sheet feels the craft go by as well as the wind.
 			const wash = Math.max(0, 1 - Math.abs(ship.x - sign.x - sign.w) / 160) * clamp(ship.vx / 130, -1, 1);
 			sign.draw(b, { t: stage.t, dt: stage.dt, now: stage.now, power: g.p, snow: Math.max(g.snow, g.tear), hover: stage.hover, push: wind(stage.t, sign.x + sign.w) + wash }, (id, x, y, w, h) => stage.place(id, x * k, y * k, w * k, h * k));
 			drawMan();
-			sets.forEach((s, i) => s.lift < 1 && s.y < weed.y && drawSet(s, i));
-			weed.draw(b, wide ? 1 : 0.8);
-			sets.forEach((s, i) => s.lift < 1 && s.y >= weed.y && drawSet(s, i));
+			// Back to front.
+			const row: Array<[number, () => void]> = sets.flatMap((s, i) => (s.lift < 1 ? [[s.y, () => drawSet(s, i)]] : []));
+			row.push([weed.y, () => weed.draw(b, wide ? 1 : 0.8)], [mouse.y, drawMouse]);
+			row.sort((p, q) => p[0] - q[0]).forEach(([, draw]) => draw());
 			if (sky.beast) stage.spot('beast', (sky.beast[0] - 22) * k, (sky.beast[1] - 16) * k, 44 * k, 32 * k);
 			boom(b, blast.x, blast.y, stage.now - blast.at, ship.s);
 			drawCraft();
@@ -877,7 +1001,7 @@ function create(stage: Stage): World {
 					return d < 0 && d > -26 && GRAIN[((y & 63) << 6) | (x & 63)] < (1 + d / 26) * (1 - e / 0.9) ? 7 : c;
 				});
 			}
-			if (tv.set >= 0 && tv.show === CCTV) for (let y = 0; y < feed.h; y++) for (let x = 0; x < feed.w; x++) feed.d[y * feed.w + x] = b.d[Math.floor(((y + 0.5) * H) / feed.h) * W + Math.floor(((x + 0.5) * W) / feed.w)];
+			if (tv.watched) for (let y = 0; y < feed.h; y++) for (let x = 0; x < feed.w; x++) feed.d[y * feed.w + x] = b.d[Math.floor(((y + 0.5) * H) / feed.h) * W + Math.floor(((x + 0.5) * W) / feed.w)];
 			shake *= Math.exp(-dt * 5);
 			const jolt = stage.still ? 0 : Math.round(Math.sin(stage.now * 55) * shake * 3.4);
 			if (jolt > 0) b.d.copyWithin(jolt * W, 0, (H - jolt) * W);
@@ -888,6 +1012,7 @@ function create(stage: Stage): World {
 			const now = stage.now;
 			pressed = now;
 			pilot.duck();
+			mouse.scare(cx / scr.cell, cy / scr.cell, W, 85);
 			const px = cx / scr.cell;
 			const py = cy / scr.cell;
 			if (id === 'ship') {
@@ -906,8 +1031,12 @@ function create(stage: Stage): World {
 			} else if (id === 'mast') {
 				mast.at = now;
 				fail('jam', mast.x, mast.y - mast.h);
-			} else if (id === 'machine') {
-				if (now - machineAt > AWAKE) machineAt = now;
+			} else if (id?.startsWith('tv')) {
+				tv.turn(+id.slice(2), now);
+			} else if (id === 'mouse') {
+				puff(mouse.x, mouse.y, 4);
+			} else if (id === 'buggy') {
+				garage.start(now);
 			} else if (id === 'man') {
 				// Seen. Down, under the tarp, and here it comes.
 				if (man.state === 'walk') man.at = now;

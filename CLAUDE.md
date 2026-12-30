@@ -37,14 +37,34 @@ is still in AntiSyphon's catalogue.
   real `<a>` elements over the drawing with `stage.place(id, ...)`. Change text or links only
   in `content.ts`. Without WebGL2 or JavaScript the same words and links show as plain text.
 - `dead/` modules: `billboard`, `type` (lettering), `craft` (saucer), `pilot` (the six-eyed
-  alien), `cargo` (things the beam lifts), `scavenger` (the reaper), `walker` (war machine),
-  `desert` (sky, ruins and dunes, shared with the 404), `sky`, `ground`, `channels` (what the
-  TVs show), `wind`.
+  alien), `cargo` (things the beam lifts), `scavenger` (the reaper), `hood` (his hood), `buggies` (three dune
+  buggies and the `Garage` that sends them), `mouse` (the jerboa), `desert` (sky, ruins and
+  dunes, shared with the 404), `sky`, `ground`, `channels` (which set is tuned to what),
+  `shows` (what is on), `wind`.
+- Every TV has two halves: the glass is the link, the strip of controls beside it is a toy
+  (`tv0`..`tv5`) that changes the channel. A show runs twice round and drifts back to the icon;
+  a second press goes back at once. Now and then a set wanders off by itself.
+- Shows are drawn on a 46x36 card (`Tube`, origin in the middle) and cropped by each tube: keep
+  what matters within 15 across and 11 up and down. Digits only, never words.
+- One buggy is parked out there. Press it: it starts, revs and leaves to the left; about ten
+  seconds later a different one arrives from the right and parks on the same spot.
+- The reaper walks nearly all the time, in profile: side on there is no opening to look into,
+  only the edge of the brim and a little bone past it. Now and then he stops, looks over his
+  shoulder and then at the visitor: only then is the skull seen.
+- His hood (`hood.ts`) is cloth, not a picture: points with a side and a front position, filled
+  in every frame, with a long tip that trails and flaps. Keep it slim, no wider than the robe.
+- The saucer never tilts. It moves in whole pixels, as one piece: a small tilt can only be drawn
+  as steps, and those run along the hull as vertical lines. Everything under it is drawn as
+  seen from below (`FLAT` in `craft.ts`), so the hatch belongs in the middle of the underside.
+- The TV cases lean by whole columns; what is on them does not. The picture and the controls
+  are drawn level on a second sheet that shows through the case (`BODY`, `GLASS`, `PANEL`).
+- Pointing at a TV's screen always shows its icon, full size. A show somebody asked for waits
+  meanwhile, and carries on when they move away.
 - Nothing pops: anything that changes state gets frames in between (the reaper folds up as the
   tarp comes over; things leaving or entering the sand push up a `heap` and sink slowly).
 - A press on the sand lifts something; a press on the sky only moves the saucer. When nobody
   presses for a while the alien leans out.
-- Phones get their own, emptier composition (`spare` in `dead-channel.ts`): no war machine,
+- Phones get their own, emptier composition (`spare` in `dead-channel.ts`): no buggies,
   no radio mast. Check upright, sideways and desktop after any change.
 - Respects `prefers-reduced-motion` (a settled, still scene).
 - Never put new copy in the scene that is not in `content.ts`.
